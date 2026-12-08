@@ -23,6 +23,7 @@
 | --- | --- |
 | `lexer`、`parser`、`ast` | 词法分析、语法分析和语法树 |
 | `sema` | 语义分析：独立类型表、作用域、map 声明与诊断，AST 只读 |
+| `kernel_types` | 可注入的内核类型信息：tracefs format 与 BTF 字段解析 |
 | `insn`、`op`、`bpf_program` | eBPF 指令宏、DSL 运算符与 eBPF 程序缓冲 |
 | `kernel`、`event_buffer` | 内核交互、事件缓冲与用户态输出 |
 | `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |

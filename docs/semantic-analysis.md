@@ -4,7 +4,7 @@
 语法与语法树约定见 [parser-grammar.md](parser-grammar.md)，目录职责见
 [项目结构](project-layout.md)。
 
-当前状态：第 1～3 步与第 8～10 步的大部分已实现，代码在 `src/sema.c`
+当前状态：第 1～4 步与第 8～10 步的大部分已实现，代码在 `src/sema.c`
 （上下文与诊断）、`src/sema_check.c`（AST 遍历检查），公共接口为
 `include/bscript/sema.h`。测试见 `tests/unit/test_sema.c`。
 
@@ -13,10 +13,17 @@
 1. 语义分析产物使用独立数据结构，AST 保持只读，不写回 `node->annot`。
 2. map 必须显式全局声明，不再通过首次赋值隐式创建。
 
+字段类型推导已接入：
+
+- `args->field` 经 `kernel_types.tracepoint_field` 读取 tracefs format。
+- kprobe `ptr->field` 经 `kernel_types.struct_field` 读取 vmlinux BTF。
+- provider 通过 `sema_set_kernel_types()` 注入，测试使用表驱动 mock，
+  生产使用 `kernel_types_system()`；tracefs 解析与 BTF 读取分属两个
+  编译单元，测试无需链接内核读取代码。
+- 字段解析结果带 `offset/size/is_signed`，供后续 IR 使用。
+
 尚未接入的部分：
 
-- `args->field` 的 tracefs format 类型推导，报 `SEMA_DIAG_UNSUPPORTED`。
-- kprobe 结构体字段的 BTF 类型推导，报 `SEMA_DIAG_UNSUPPORTED`。
 - `out()` 记录布局表 `records` 尚未生成，目前只做格式串类型检查。
 - 栈预算、map 尺寸上限等资源约束未实现。
 
@@ -65,6 +72,7 @@ sema_ctx
 - 类型的 `pointee` 由持有方释放；`sema_record_type()` 接管传入类型的
   所有权，符号自身的类型通过 `sema_type_copy()` 复制入表。
 - `probes` 与 `records` 两张表待后续阶段补充。
+- `kernel_types` 为可注入的内核类型提供者，见 `include/bscript/kernel_types.h`。
 
 ## 一、类型系统契约
 
@@ -140,7 +148,7 @@ sema_ctx
 - 字段不存在时报错，并列出可用字段。
 - 推导规则：`const char *` → `STR`，整型 → `INT`。
 - 数组、位域、嵌套结构要么实现要么明确报“不支持”，不得默认当 `INT`。
-- 该检查依赖运行环境，单元测试必须能注入模拟 format 数据源。
+- 该检查依赖运行环境，已通过 `kernel_types` 注入点隔离，测试用模拟数据。
 
 ### 6. `(type*) argN` 与 BTF 结构体字段（kprobe）
 
@@ -219,11 +227,11 @@ map lat: int[int] @array;   // 数组映射，key 必须是 int
 
 ## 三、实施顺序
 
-1. 类型与符号表骨架、诊断机制：`type_t` 重做、作用域、`ERROR` 传播、行列信息。
-2. 表达式与内置函数：签名表、算术与比较规则、声明与赋值。
-3. map 与方法：显式声明语法、声明表、key/value 一致性、方法表。
-4. 语境类型：`args->field`（可注入 format 源）、kprobe cast 与 BTF。
-5. `out()` 格式串与记录布局：示例回归最依赖此项。
+1. 类型与符号表骨架、诊断机制：`type_t` 重做、作用域、`ERROR` 传播、行列信息。【已完成】
+2. 表达式与内置函数：签名表、算术与比较规则、声明与赋值。【已完成】
+3. map 与方法：显式声明语法、声明表、key/value 一致性、方法表。【已完成】
+4. 语境类型：`args->field`（可注入 format 源）、kprobe cast 与 BTF。【已完成】
+5. `out()` 格式串与记录布局：格式串检查已完成，记录布局待做。
 6. 资源与常量约束：unroll、字符串上限、栈预算。
 
 每一步配套单元测试。符号与类型为纯逻辑可直接测；tracefs 与 BTF 部分
