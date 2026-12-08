@@ -42,6 +42,14 @@ typedef struct ir_value {
    * allocator translates it into a frame offset in the staging area.
    */
   bool is_record;
+
+  /*
+   * The value must live in memory because a helper takes its address (map
+   * key, map value, map lookup result). Such values always get a frame slot,
+   * even when they are constants, and the lowering writes them there. See
+   * docs/ir-design.md.
+   */
+  bool needs_address;
 } ir_value;
 
 typedef enum ir_op {

@@ -37,6 +37,10 @@ static bool is_scalar_candidate(const ir_value *v) {
   if (v->is_record)
     return false;
 
+  /* Values a helper takes the address of need a frame slot. */
+  if (v->needs_address)
+    return false;
+
   if (is_aggregate(v))
     return false;
 
@@ -89,7 +93,12 @@ static void layout_stack(ir_program *prog) {
   for (i = 0; i < prog->value_count; i++) {
     ir_value *v = prog->values[i];
 
-    if (v->loc_kind == IR_LOC_IMM || v->loc_kind == IR_LOC_REG || v->is_record)
+    if (v->is_record)
+      continue; /* already placed in the staging area above */
+
+    /* Registers and immediates need no slot unless an address is taken. */
+    if (!v->needs_address &&
+        (v->loc_kind == IR_LOC_IMM || v->loc_kind == IR_LOC_REG))
       continue;
 
     top += (int16_t)slot_size(v);

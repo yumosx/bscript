@@ -156,14 +156,15 @@ typedef struct ir_program {
 | --- | --- |
 | 整数字面量 | `IR_LOAD_IMM`，位置为 `IR_LOC_IMM` |
 | 字符串字面量 | 写入栈槽的常量拷贝，位置为 `IR_LOC_STACK` |
+| `m[k]` 的 key/value | `needs_address`：无论常量还是临时值都强制分配栈槽，先 `IR_STORE`/`IR_STORE_IMM` 落写再调用 |
 | `a + b` | `IR_ALU`，左值若为 IMM 则折叠 |
-| `a == b` | `IR_CMP`，结果 0/1 |
+| `a == b` | `IR_CMP`，结果 0/1；大小比较用有符号跳转（`JSGT/JSGE/JSLT/JSLE`），因为整数是 64 位有符号 |
 | `args->f` | `IR_LOAD_CTX`，偏移取 `sema_type.offset` |
 | `ptr->f` | `IR_PROBE_READ`，目标为栈槽 |
 | `pid()` 等 | `IR_HELPER`，结果先落 R0 再保存 |
 | `comm()` | `IR_HELPER get_current_comm`，目标栈槽 |
-| `m[k]` 读 | `IR_MAP_LOOKUP` + 空指针检查 + 值拷贝 |
-| `m[k] = v` | `IR_MAP_UPDATE` |
+| `m[k]` 读 | key 写自己的槽 → `IR_MAP_LOOKUP`（空指针检查后拷贝，缺失键得 0） |
+| `m[k] = v` | key 与 value 各写自己的槽 → `IR_MAP_UPDATE` |
 | `m[k].count()` | lookup → 若空则初始化 → 加一 → update |
 | `out(...)` | 按 `sema_record` 逐字段写槽 → `IR_EMIT` |
 | `if` | `IR_JMP_FALSE` + 标签 |
@@ -328,7 +329,7 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 | 来源 | 读取方式 |
 | --- | --- |
 | tracepoint `args->f` | `LDX` 自 `ctx + sema_type.offset`，按 `size` 选宽度；`const char *` 字段先取出地址再 `probe_read_str` |
-| kprobe `argN` | 从 `pt_regs` 经 `arch_reg_arg(N)` 得到寄存器偏移，`LDXDW` 取址 |
+| kprobe `argN` | 从 `pt_regs` 经 `arch_reg_arg(N)` 得到寄存器偏移，`LDXDW` 取址；只覆盖 C ABI 的 6 个寄存器参数（`di si dx cx r8 r9`） |
 | kprobe `ptr->f` | `bpf_probe_read_kernel(dst, size, ptr + offset)` |
 
 字符串字段区分“地址即数据”（tracepoint 的 `char comm[16]`）与
