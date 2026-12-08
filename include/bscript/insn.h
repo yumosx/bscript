@@ -1,5 +1,5 @@
-#ifndef INSN_H
-#define INSN_H
+#ifndef BSCRIPT_INSN_H
+#define BSCRIPT_INSN_H
 
 #include <inttypes.h>
 #include <linux/bpf.h>

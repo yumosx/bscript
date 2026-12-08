@@ -2,9 +2,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "annot.h"
-#include "func.h"
-#include "ut.h"
+#include "semantic.h"
+#include "builtins.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 #define STRING_SIZE 64
 
@@ -18,7 +21,7 @@ void annot_str(node_t *string) {
 
   size = strlen(string->name) + 1;
   if (size > STRING_SIZE) {
-    verror("string is to long (over %d bytes): %s", STRING_SIZE, string->name);
+    fatal("string exceeds %d bytes: %s\n", STRING_SIZE, string->name);
   }
   string->annot.type = TYPE_STR;
   string->annot.size = _ALIGNED(size);
@@ -205,7 +208,7 @@ void annot_rec(node_t *n, ebpf_t *code) {
   node_t *arg;
   ssize_t size = 0;
 
-  _foreach(arg, n->rec.args) {
+  LIST_FOR_EACH(arg, n->rec.args) {
     get_annot(arg, code);
 
     size += arg->annot.size;
@@ -328,7 +331,7 @@ void assign_rec(node_t *node, ebpf_t *code) {
 
   offs = node->annot.addr;
 
-  _foreach(head, node->rec.args) {
+  LIST_FOR_EACH(head, node->rec.args) {
     head->annot.addr = offs;
     offs += head->annot.size;
   }

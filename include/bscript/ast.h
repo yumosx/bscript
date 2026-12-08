@@ -1,5 +1,5 @@
-#ifndef AST_H
-#define AST_H
+#ifndef BSCRIPT_AST_H
+#define BSCRIPT_AST_H
 
 #include "op.h"
 #include <stdbool.h>

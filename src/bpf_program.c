@@ -1,9 +1,9 @@
 #include <assert.h>
 
-#include "bpflib.h"
+#include "bpf_program.h"
 
 ebpf_t *ebpf_new() {
-  ebpf_t *code = vcalloc(1, sizeof(*code));
+  ebpf_t *code = xcalloc(1, sizeof(*code));
   code->ip = code->prog;
   return code;
 }

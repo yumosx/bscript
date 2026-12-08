@@ -1,4 +1,4 @@
-#include "func.h"
+#include "builtins.h"
 #include "ir.h"
 
 static struct bpf_insn *at;

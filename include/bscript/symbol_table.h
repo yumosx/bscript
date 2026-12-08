@@ -1,5 +1,5 @@
-#ifndef SYMTABLE_H
-#define SYMTABLE_H
+#ifndef BSCRIPT_SYMBOL_TABLE_H
+#define BSCRIPT_SYMBOL_TABLE_H
 
 #include "ast.h"
 #include <stdbool.h>

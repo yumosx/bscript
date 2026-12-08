@@ -19,7 +19,7 @@ TEST_SOURCES := $(wildcard $(TEST_DIR)/unit/*.c)
 TEST_OBJECTS := $(patsubst $(TEST_DIR)/%.c,$(BUILD_DIR)/tests/%.o,$(TEST_SOURCES) $(TEST_DIR)/support/test_framework.c)
 TEST_DEPS := $(TEST_OBJECTS:.o=.d)
 TEST_TARGETS := $(patsubst $(TEST_DIR)/unit/%.c,$(BUILD_DIR)/tests/%,$(TEST_SOURCES))
-TEST_LIBS := $(BUILD_DIR)/obj/lexer.o $(BUILD_DIR)/obj/parser.o $(BUILD_DIR)/obj/ast.o $(BUILD_DIR)/obj/ut.o
+TEST_LIBS := $(BUILD_DIR)/obj/lexer.o $(BUILD_DIR)/obj/parser.o $(BUILD_DIR)/obj/ast.o $(BUILD_DIR)/obj/memory.o $(BUILD_DIR)/obj/vector.o $(BUILD_DIR)/obj/text.o $(BUILD_DIR)/obj/log.o
 
 FORMAT_SOURCES := $(SOURCES) $(wildcard include/bscript/*.h) $(TEST_SOURCES) $(wildcard $(TEST_DIR)/support/*.c) $(wildcard $(TEST_DIR)/include/*.h)
 
@@ -37,7 +37,7 @@ $(BUILD_DIR)/obj/%.o: $(SRC_DIR)/%.c
 test: $(TEST_TARGETS)
 	@set -e; for test in $(TEST_TARGETS); do ./$$test; done
 
-$(BUILD_DIR)/tests/%: $(BUILD_DIR)/tests/unit/%.o $(BUILD_DIR)/tests/support/test_framework.o $(TEST_LIBS)
+$(TEST_TARGETS): $(BUILD_DIR)/tests/%: $(BUILD_DIR)/tests/unit/%.o $(BUILD_DIR)/tests/support/test_framework.o $(TEST_LIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(BUILD_DIR)/tests/%.o: $(TEST_DIR)/%.c

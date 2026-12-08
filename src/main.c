@@ -2,8 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "dsl.h"
-#include "ut.h"
+#include "main.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static int term_sig = 0;
 static void term(int sig) {
@@ -36,19 +39,15 @@ void print_map(symtable_t *st) {
   }
 }
 
-void _free(node_t *node) {
-  node_t *head;
-  vec_t *vec = vec_new();
-  size_t i;
+static void free_script(node_t *node) {
+  node_t *next;
 
-  _foreach(head, node) { vec_push(vec, head); }
-
-  for (i = 0; i < vec->len; i++) {
-    node_t *value = vec->data[i];
-    free_node(value);
+  while (node) {
+    next = node->next;
+    free_node(node);
+    free(node);
+    node = next;
   }
-  free(vec->data);
-  free(vec);
 }
 
 void run(node_t *node) {
@@ -56,10 +55,10 @@ void run(node_t *node) {
   ebpf_t *code;
   prog_t *prog;
   symtable_t *st = symtable_new();
-  evpipe_t *evp = vcalloc(1, sizeof(*evp));
+  evpipe_t *evp = xcalloc(1, sizeof(*evp));
   evpipe_init(evp, 4 << 10);
 
-  _foreach(head, node) {
+  LIST_FOR_EACH(head, node) {
     code = ebpf_new();
     code->evp = evp;
     code->st = st;
@@ -83,28 +82,21 @@ int main(int argc, char **argv) {
   lexer_t *lexer;
   parser_t *parser;
   node_t *node;
-  ebpf_t *code;
-  prog_t *prog;
-  int id;
-  symtable_t *st;
 
-  if (argc != 2) {
-    verror("should have the two args");
-    return 0;
-  }
+  if (argc != 2)
+    fatal("usage: %s <script.bs>\n", argv[0]);
 
   filename = argv[1];
-  input = read_file(filename);
-
-  if (!input) {
-    verror("can not read file");
-  }
+  input = file_read_all(filename);
+  if (!input)
+    return EXIT_FAILURE;
 
   lexer = lexer_init(input);
   parser = parser_init(lexer);
   node = parse_program(parser);
 
   run(node);
-  _free(node);
-  return 0;
+  free_script(node);
+  free(input);
+  return EXIT_SUCCESS;
 }

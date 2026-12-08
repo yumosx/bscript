@@ -1,5 +1,5 @@
-#ifndef LEXER_H
-#define LEXER_H
+#ifndef BSCRIPT_LEXER_H
+#define BSCRIPT_LEXER_H
 
 #include <stddef.h>
 

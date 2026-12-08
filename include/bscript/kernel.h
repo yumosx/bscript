@@ -1,7 +1,7 @@
-#ifndef SYSCALL_H
-#define SYSCALL_H
+#ifndef BSCRIPT_KERNEL_H
+#define BSCRIPT_KERNEL_H
 
-#include "annot.h"
+#include "semantic.h"
 #include <linux/btf.h>
 
 typedef struct profile {

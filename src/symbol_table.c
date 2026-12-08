@@ -1,8 +1,11 @@
 #include <stddef.h>
 #include <stdlib.h>
 
-#include "symtable.h"
-#include "ut.h"
+#include "symbol_table.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static void sym_init(symtable_t *st) {
   sym_t *sym;
@@ -16,9 +19,9 @@ static void sym_init(symtable_t *st) {
 symtable_t *symtable_new() {
   symtable_t *st;
 
-  st = vmalloc(sizeof(*st));
+  st = xmalloc(sizeof(*st));
   st->cap = 16;
-  st->table = vcalloc(st->cap, sizeof(*st->table));
+  st->table = xcalloc(st->cap, sizeof(*st->table));
 
   sym_init(st);
 
@@ -28,9 +31,9 @@ symtable_t *symtable_new() {
 symtable_t *symtable_create(symtable_t *out) {
   symtable_t *st;
 
-  st = vmalloc(sizeof(*st));
+  st = xmalloc(sizeof(*st));
   st->cap = 16;
-  st->table = vcalloc(st->cap, sizeof(*st->table));
+  st->table = xcalloc(st->cap, sizeof(*st->table));
   st->out = out;
 
   sym_init(st);
@@ -51,7 +54,7 @@ sym_t *symtable_get(symtable_t *st, const char *name) {
 
 int sym_transfer(sym_t *sym, node_t *n) {
   if (n->type != NODE_VAR && n->type != NODE_MAP) {
-    verror("invalid node type provided");
+    fatal("invalid symbol node type\n");
   }
 
   if (n->type == NODE_MAP) {
@@ -90,7 +93,7 @@ void var_dec(symtable_t *st, node_t *var, node_t *expr) {
   sym = symtable_get(st, name);
 
   if (sym) {
-    verror("Variable '%s' is already defined.", name);
+    fatal("variable '%s' is already defined\n", name);
   }
 
   sym = symtable_add(st, name);
@@ -134,7 +137,7 @@ void map_dec(symtable_t *st, node_t *map, node_t *expr) {
   sym = symtable_get(st, name);
 
   if (sym) {
-    verror("map '%s' is already defined.", name);
+    fatal("map '%s' is already defined\n", name);
   }
 
   smap = map_create(map);

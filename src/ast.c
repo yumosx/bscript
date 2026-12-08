@@ -2,10 +2,13 @@
 #include <stdlib.h>
 
 #include "ast.h"
-#include "ut.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 node_t *node_new(node_type t) {
-  node_t *n = vmalloc(sizeof(*n));
+  node_t *n = xmalloc(sizeof(*n));
 
   n->type = t;
   return n;

@@ -6,7 +6,10 @@
 
 #include "lexer.h"
 #include "parser.h"
-#include "ut.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static bool current(parser_t *parser, token_type type) {
   return parser->this_tok->type == type;
@@ -25,27 +28,14 @@ static void advance(parser_t *parser) {
 }
 
 static void bad_token(parser_t *parser, token_type type, bool is_next) {
-  char *token, *expect;
+  const char *actual = is_next ? parser->next_tok->literal
+                               : parser->this_tok->literal;
 
-  if (is_next) {
-    token = parser->this_tok->literal;
-    expect = token_to_str(type);
-
-    verror("Parsing error: expected next token to be [%s], got [%s] instead",
-           expect, token);
-    return;
-  }
-
-  printf("%s %s\n", token, expect);
-  token = parser->this_tok->literal;
-  expect = token_to_str(type);
-
-  verror("Parser error: expected this token to be [%s] got [%s] instead",
-         expect, token);
+  fatal("expected %s token, got '%s'\n", token_to_str(type), actual);
 }
 
 parser_t *parser_init(lexer_t *lexer) {
-  parser_t *parser = vmalloc(sizeof(*parser));
+  parser_t *parser = xmalloc(sizeof(*parser));
 
   parser->lexer = lexer;
   parser->this_tok = NULL;
@@ -173,13 +163,13 @@ static node_t *parse_dec(parser_t *parser, node_t *var) {
 
   if (expect_next_token(parser, TOKEN_LEFT_PAREN)) {
     advance(parser);
-    char *name = vstr(parser->this_tok->literal);
+    char *name = string_duplicate(parser->this_tok->literal);
 
     advance(parser);
     advance(parser);
     advance(parser);
 
-    char *arg_name = vstr(parser->this_tok->literal);
+    char *arg_name = string_duplicate(parser->this_tok->literal);
     expr = node_cast_new(name, arg_name);
   } else {
     advance(parser);
@@ -231,7 +221,7 @@ node_t *parse_call_args(parser_t *parser) {
   }
 
   if (!expect_next_token(parser, TOKEN_RIGHT_PAREN)) {
-    verror("expect a right paren");
+    fatal("expected a right parenthesis\n");
     return NULL;
   }
 
@@ -327,10 +317,10 @@ node_t *parse_expr(parser_t *p, seq_t s) {
     left = parse_integer(p->this_tok->literal);
     break;
   case TOKEN_IDENT:
-    left = node_var_new(vstr(p->this_tok->literal));
+    left = node_var_new(string_duplicate(p->this_tok->literal));
     break;
   case TOKEN_STRING:
-    left = node_str_new(vstr(p->this_tok->literal));
+    left = node_str_new(string_duplicate(p->this_tok->literal));
     break;
   case TOKEN_UNROLL:
     left = parse_unroll_stmts(p);
@@ -417,9 +407,9 @@ static node_t *parse_tracepoint(parser_t *parser) {
 
   if (!expect_next_token(parser, TOKEN_IDENT))
     bad_token(parser, TOKEN_IDENT, true);
-  category = vstreq(parser->this_tok->literal, "syscall")
-                 ? vstr("syscalls")
-                 : vstr(parser->this_tok->literal);
+  category = string_equal(parser->this_tok->literal, "syscall")
+                 ? string_duplicate("syscalls")
+                 : string_duplicate(parser->this_tok->literal);
 
   if (!expect_next_token(parser, TOKEN_COLON))
     bad_token(parser, TOKEN_COLON, true);
@@ -428,7 +418,7 @@ static node_t *parse_tracepoint(parser_t *parser) {
   event = parser->this_tok->literal;
 
   name_len = strlen(category) + strlen(event) + 2;
-  name = vmalloc(name_len);
+  name = xmalloc(name_len);
   snprintf(name, name_len, "%s/%s", category, event);
   free(category);
 
@@ -445,7 +435,7 @@ static node_t *parse_kprobe(parser_t *parser) {
 
   if (!expect_next_token(parser, TOKEN_IDENT))
     bad_token(parser, TOKEN_IDENT, true);
-  name = vstr(parser->this_tok->literal);
+  name = string_duplicate(parser->this_tok->literal);
 
   if (!expect_next_token(parser, TOKEN_LEFT_BRACE))
     bad_token(parser, TOKEN_LEFT_BRACE, true);
@@ -458,7 +448,7 @@ static node_t *parse_special_block(parser_t *parser) {
   char *name;
   node_t *stmts;
 
-  name = vstr(parser->this_tok->literal);
+  name = string_duplicate(parser->this_tok->literal);
   advance(parser);
   stmts = parse_block_stmts(parser);
 
@@ -481,13 +471,13 @@ node_t *parse_program(parser_t *parser) {
 
   head = parse_script(parser);
   if (!head)
-    verror("Parsing error: expected probe, kprobe, BEGIN, or END");
+    fatal("expected probe, kprobe, BEGIN, or END\n");
 
   node = head;
   while (!current(parser, TOKEN_EOF)) {
     script = parse_script(parser);
     if (!script)
-      verror("Parsing error: expected probe, kprobe, BEGIN, or END");
+      fatal("expected probe, kprobe, BEGIN, or END\n");
 
     node->next = script;
     node = script;

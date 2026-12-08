@@ -1,5 +1,5 @@
-#ifndef OP_H
-#define OP_H
+#ifndef BSCRIPT_OP_H
+#define BSCRIPT_OP_H
 
 typedef enum op_t {
   OP_ILLEGAL,

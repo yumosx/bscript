@@ -1,7 +1,7 @@
-#ifndef IR_H
-#define IR_H
+#ifndef BSCRIPT_IR_H
+#define BSCRIPT_IR_H
 
-#include "annot.h"
+#include "semantic.h"
 #include "ast.h"
 #include "lexer.h"
 #include "parser.h"

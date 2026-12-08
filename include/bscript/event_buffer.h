@@ -1,5 +1,5 @@
-#ifndef BUFFER_H
-#define BUFFER_H
+#ifndef BSCRIPT_EVENT_BUFFER_H
+#define BSCRIPT_EVENT_BUFFER_H
 
 #include <linux/perf_event.h>
 #include <stdint.h>

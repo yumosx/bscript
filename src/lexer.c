@@ -4,7 +4,10 @@
 #include <string.h>
 
 #include "lexer.h"
-#include "ut.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static int is_number(char *literal) {
   if (!*literal)
@@ -40,9 +43,9 @@ token_type classify_token_type(char *str) {
 }
 
 lexer_t *lexer_init(char *s) {
-  lexer_t *l = vmalloc(sizeof(*l));
+  lexer_t *l = xmalloc(sizeof(*l));
 
-  l->input = vstr(s);
+  l->input = string_duplicate(s);
   l->read_pos = 1;
   l->pos = 0;
   l->ch = l->input[0];
@@ -68,7 +71,7 @@ static void skip_whitespace(lexer_t *l) {
 
 static token_t *make_token(lexer_t *lexer, token_type type,
                            const char *literal) {
-  token_t *token = vmalloc(sizeof(*token));
+  token_t *token = xmalloc(sizeof(*token));
   token->type = type;
   token->literal = strdup(literal);
   advance_char(lexer);
@@ -77,7 +80,7 @@ static token_t *make_token(lexer_t *lexer, token_type type,
 
 static token_t *make_token_with_literal(lexer_t *lexer, token_type type,
                                         char *literal) {
-  token_t *token = vmalloc(sizeof(*token));
+  token_t *token = xmalloc(sizeof(*token));
   token->type = type;
   token->literal = literal;
   return token;
@@ -85,7 +88,7 @@ static token_t *make_token_with_literal(lexer_t *lexer, token_type type,
 
 static token_t *make_two_char_token(lexer_t *lexer, token_type type,
                                     const char *literal) {
-  token_t *token = vmalloc(sizeof(*token));
+  token_t *token = xmalloc(sizeof(*token));
   token->type = type;
   token->literal = strdup(literal);
   advance_char(lexer);
@@ -102,7 +105,7 @@ char *scan_string_literal(lexer_t *l) {
   }
 
   size_t len = l->pos - pos;
-  char *str = vmalloc(len + 1);
+  char *str = xmalloc(len + 1);
 
   memcpy(str, l->input + pos, len);
   str[len] = 0;
@@ -121,7 +124,7 @@ char *scan_identifier(lexer_t *l) {
   }
   size_t len = l->pos - pos;
 
-  char *ident = vmalloc(len + 1);
+  char *ident = xmalloc(len + 1);
   memcpy(ident, l->input + pos, len);
   ident[len] = 0;
 
@@ -217,7 +220,7 @@ token_t *lexer_next_token(lexer_t *lexer) {
     return make_token(lexer, TOKEN_COLON, ":");
 
   case 0: {
-    token_t *token = vmalloc(sizeof(*token));
+    token_t *token = xmalloc(sizeof(*token));
     token->literal = "";
     token->type = TOKEN_EOF;
     return token;
@@ -231,7 +234,7 @@ token_t *lexer_next_token(lexer_t *lexer) {
     return make_token_with_literal(lexer, classify_token_type(ident), ident);
   }
 
-  token_t *token = vmalloc(sizeof(*token));
+  token_t *token = xmalloc(sizeof(*token));
   token->type = TOKEN_ILLEGAL;
   token->literal = NULL;
   return token;

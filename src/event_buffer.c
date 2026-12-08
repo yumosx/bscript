@@ -9,10 +9,13 @@
 #include <sys/queue.h>
 #include <unistd.h>
 
-#include "buffer.h"
+#include "event_buffer.h"
 #include "errno.h"
-#include "probe.h"
-#include "ut.h"
+#include "kernel.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static uint64_t next_type = 0;
 
@@ -40,8 +43,7 @@ static struct ret_value event_handle(event_t *ev, size_t size) {
 
   evh = evhandler_find(ev->type);
   if (!evh) {
-    verror("unknown event: type:%#" PRIx64 " size:%#zx\n", ev->size, size);
-    return (struct ret_value){.err = 1, .val = ENOSYS};
+    fatal("unknown event: type:%#" PRIx64 " size:%#zx\n", ev->size, size);
   }
 
   evh->handle(ev, evh->priv);
@@ -60,21 +62,18 @@ void evqueue_init(evpipe_t *evp, uint32_t cpu, size_t size) {
 
   q->fd = perf_event_open(&attr, -1, cpu, -1, 0);
   if (q->fd < 0) {
-    verror("could not create queue");
-    return q->fd;
+    fatal("cannot create event queue\n");
   }
 
   err = bpf_map_update(evp->mapfd, &cpu, &q->fd, BPF_ANY);
   if (err) {
-    verror("could not link map to queue");
-    return err;
+    fatal("cannot link map to event queue\n");
   }
 
   size += sysconf(_SC_PAGESIZE);
   q->mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, q->fd, 0);
   if (q->mem == MAP_FAILED) {
-    verror("clould not mmap queue");
-    return -1;
+    fatal("cannot mmap event queue\n");
   }
 
   evp->poll[cpu].fd = q->fd;
@@ -92,12 +91,11 @@ int evpipe_init(evpipe_t *evp, size_t qsize) {
                               sizeof(int), evp->ncpus);
 
   if (evp->mapfd < 0) {
-    verror("clould not create map in evpipe init");
-    return evp->mapfd;
+    fatal("cannot create event pipe map\n");
   }
 
-  evp->q = vcalloc(evp->ncpus, sizeof(*evp->q));
-  evp->poll = vcalloc(evp->ncpus, sizeof(*evp->poll));
+  evp->q = xcalloc(evp->ncpus, sizeof(*evp->q));
+  evp->poll = xcalloc(evp->ncpus, sizeof(*evp->poll));
 
   for (cpu = 0; cpu < evp->ncpus; cpu++) {
     evqueue_init(evp, cpu, qsize);
@@ -150,12 +148,12 @@ struct ret_value evqueue_drain(evqueue_t *q) {
       break;
     case PERF_RECORD_LOST:
       lost = (void *)ev;
-      _e("lost %" PRId64 " events\n", lost->lost);
+      log_error("lost %" PRId64 " events\n", lost->lost);
       ret.err = 1;
       ret.val = EOVERFLOW;
       break;
     default:
-      _e("unknown perf event %#" PRIx32 "\n", ev->hdr.type);
+      log_error("unknown perf event %#" PRIx32 "\n", ev->hdr.type);
       ret.err = 1;
       ret.val = EINVAL;
       break;
@@ -240,7 +238,7 @@ void dump(FILE *fp, node_t *n, void *data) {
     dump_int(fp, n, data);
     break;
   default:
-    _e("err map or key type");
+    log_error("unsupported map key or value type\n");
     break;
   }
 }
@@ -258,7 +256,7 @@ void dump_rec(FILE *fp, node_t *rec, void *data, int len) {
     backets = 1;
   }
 
-  _foreach(varg, first) {
+  LIST_FOR_EACH(varg, first) {
     if (varg != first)
       fputs(", ", fp);
     dump(fp, varg, data);
@@ -311,7 +309,7 @@ void map_dump(node_t *map) {
   vsize = map->annot.size;
   rsize = ksize + vsize;
 
-  data = vmalloc(rsize * 1024);
+  data = xmalloc(rsize * 1024);
   key = data;
   val = data + ksize;
 

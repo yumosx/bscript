@@ -1,9 +1,12 @@
 #include <stdint.h>
 #include <stdio.h>
 
-#include "buffer.h"
-#include "func.h"
-#include "ut.h"
+#include "event_buffer.h"
+#include "builtins.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static int annot_rint(node_t *n) {
   n->annot.type = TYPE_INT;
@@ -39,15 +42,11 @@ static void printf_spec(const char *spec, const char *term, void *data,
 
 static int event_output(event_t *ev, void *_call) {
   node_t *arg, *call = _call;
-  char *fmt, *spec, *name, *str;
+  char *fmt, *spec, *str;
   void *data = ev->data;
 
-  name = call->call.args->name;
-
   arg = call->call.args->next->rec.args->next;
-  str = call->call.args->name;
-
-  str_escape(str);
+  str = string_unescape(call->call.args->name);
 
   for (fmt = str; *fmt; fmt++) {
     if (*fmt == '%' && arg) {
@@ -63,6 +62,7 @@ static int event_output(event_t *ev, void *_call) {
       fputc(*fmt, stdout);
     }
   }
+  free(str);
   return 0;
 }
 
@@ -74,11 +74,11 @@ static int annot_out(node_t *call) {
 
   varg = call->call.args;
   if (!varg) {
-    verror("should has a string fromat");
+    fatal("out() requires a format string\n");
     return -1;
   }
 
-  evh = vcalloc(1, sizeof(*evh));
+  evh = xcalloc(1, sizeof(*evh));
   evh->priv = call;
   evh->handle = event_output;
 
@@ -97,13 +97,13 @@ static int annot_strcmp(node_t *call) {
   node_t *arg = call->call.args;
 
   if (!arg || arg->type != NODE_STR) {
-    verror("strcmp requires string arguments");
+    fatal("strcmp() requires two string arguments\n");
   }
 
   arg = arg->next;
 
   if (!arg || arg->type != NODE_STR) {
-    verror("strcmp requires string arguments");
+    fatal("strcmp() requires two string arguments\n");
   }
 
   call->annot.type = TYPE_INT;
@@ -192,7 +192,7 @@ int global_annot(node_t *n) {
   builtin_t *bi;
 
   for (bi = global_builtins; bi->name; bi++) {
-    if (vstreq(bi->name, n->name))
+    if (string_equal(bi->name, n->name))
       return bi->annotate(n);
   }
 
@@ -203,7 +203,7 @@ int global_compile(node_t *n, ebpf_t *code, type_t type) {
   builtin_t *bi;
 
   for (bi = global_builtins; bi->name; bi++) {
-    if (vstreq(bi->name, n->name))
+    if (string_equal(bi->name, n->name))
       return bi->compile(n, code);
   }
 

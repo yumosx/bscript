@@ -1,5 +1,5 @@
-#ifndef PARSER_H
-#define PARSER_H
+#ifndef BSCRIPT_PARSER_H
+#define BSCRIPT_PARSER_H
 
 #include "ast.h"
 #include "lexer.h"

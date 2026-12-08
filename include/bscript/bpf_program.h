@@ -1,12 +1,15 @@
-#ifndef BPF_LIB_H
-#define BPF_LIB_H
+#ifndef BSCRIPT_BPF_PROGRAM_H
+#define BSCRIPT_BPF_PROGRAM_H
 
 #include <linux/bpf.h>
 
 #include "ast.h"
-#include "buffer.h"
-#include "symtable.h"
-#include "ut.h"
+#include "event_buffer.h"
+#include "symbol_table.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 typedef struct ebpf_t {
   char *name;

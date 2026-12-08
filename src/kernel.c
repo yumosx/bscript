@@ -15,9 +15,12 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#include "annot.h"
-#include "probe.h"
-#include "ut.h"
+#include "semantic.h"
+#include "kernel.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 #define LOG_BUF_SIZE 1 << 20
 char bpf_log_buf[LOG_BUF_SIZE];
@@ -182,7 +185,7 @@ void profile_attach(ebpf_t *code) {
   profile_t *profile;
 
   ncpus = sysconf(_SC_NPROCESSORS_ONLN);
-  profile = vcalloc(1, sizeof(*profile));
+  profile = xcalloc(1, sizeof(*profile));
 }
 
 type_t get_filed_type(char *name, unsigned long size, unsigned long sign) {
@@ -210,7 +213,7 @@ int bpf_read_field(field_t *field) {
   unsigned long offs, size, sign, len = 0;
   char line[0x80];
 
-  fmt = fopenf("r", "/sys/kernel/debug/tracing/events/%s/format", field->name);
+  fmt = file_open_format("r", "/sys/kernel/debug/tracing/events/%s/format", field->name);
 
   if (!fmt) {
     fclose(fmt);
@@ -231,7 +234,7 @@ int bpf_read_field(field_t *field) {
     sign_s = strtok_r(NULL, ";", &save);
 
     if (!(type_s && offs_s && size_s && sign_s)) {
-      _e("read type_s, off_s error");
+      log_error("invalid tracepoint format field\n");
     }
 
     type_s += sizeof("field:");
@@ -244,7 +247,7 @@ int bpf_read_field(field_t *field) {
     sign = strtoul(sign_s, NULL, 0);
 
     if (!type_s) {
-      _e("type not found");
+      log_error("tracepoint field type not found\n");
     }
 
     tname = rindex(type_s, ' ');
@@ -302,13 +305,13 @@ int bpf_get_probe_id(char *name) {
   FILE *fp;
   int number;
 
-  buffer = vmalloc(256);
+  buffer = xmalloc(256);
   sprintf(buffer, "/sys/kernel/debug/tracing/events/%s/id", name);
 
   fp = fopen(buffer, "r");
 
   if (fp == NULL) {
-    verror("Error opening file");
+    fatal("cannot open kernel BTF file\n");
     return 1;
   }
 
@@ -391,45 +394,45 @@ static int btf_parse_hdr(btf_t *btf) {
   __u32 meta_left;
 
   if (btf->raw_size < sizeof(struct btf_header)) {
-    _pr_debug("BTF header not found\n");
+    log_debug("BTF header not found\n");
     return -EINVAL;
   }
 
   if (hdr->magic == bswap_16(BTF_MAGIC)) {
     btf->swapped_endian = true;
     if (bswap_32(hdr->hdr_len) != sizeof(struct btf_header)) {
-      _pr_warn("Can't load BTF with non-native endianness due to unsupported "
+      log_warn("Can't load BTF with non-native endianness due to unsupported "
                "header length %u\n",
                bswap_32(hdr->hdr_len));
       return -ENOTSUP;
     }
     btf_bswap_hdr(hdr);
   } else if (hdr->magic != BTF_MAGIC) {
-    _pr_debug("Invalid BTF magic: %x\n", hdr->magic);
+    log_debug("Invalid BTF magic: %x\n", hdr->magic);
     return -EINVAL;
   }
 
   if (btf->raw_size < hdr->hdr_len) {
-    _pr_debug("BTF header len %u larger than data size %u\n", hdr->hdr_len,
+    log_debug("BTF header len %u larger than data size %u\n", hdr->hdr_len,
               btf->raw_size);
     return -EINVAL;
   }
 
   meta_left = btf->raw_size - hdr->hdr_len;
   if (meta_left < (long long)hdr->str_off + hdr->str_len) {
-    _pr_debug("Invalid BTF total size: %u\n", btf->raw_size);
+    log_debug("Invalid BTF total size: %u\n", btf->raw_size);
     return -EINVAL;
   }
 
   if ((long long)hdr->type_off + hdr->type_len > hdr->str_off) {
-    _pr_debug("Invalid BTF data sections layout: type data at %u + %u, strings "
+    log_debug("Invalid BTF data sections layout: type data at %u + %u, strings "
               "data at %u + %u\n",
               hdr->type_off, hdr->type_len, hdr->str_off, hdr->str_len);
     return -EINVAL;
   }
 
   if (hdr->type_off % 4) {
-    _pr_debug("BTF type section is not aligned to 4 bytes\n");
+    log_debug("BTF type section is not aligned to 4 bytes\n");
     return -EINVAL;
   }
 
@@ -446,11 +449,11 @@ static int btf_parse_str_sec(btf_t *btf) {
   if (btf->base_btf && hdr->str_len == 0)
     return 0;
   if (!hdr->str_len || hdr->str_len - 1 > BTF_MAX_STR_OFFSET || end[-1]) {
-    _pr_debug("Invalid BTF string section\n");
+    log_debug("Invalid BTF string section\n");
     return -EINVAL;
   }
   if (!btf->base_btf && start[0]) {
-    _pr_debug("Invalid BTF string section\n");
+    log_debug("Invalid BTF string section\n");
     return -EINVAL;
   }
   return 0;
@@ -462,7 +465,7 @@ static void btf_bswap_type_base(struct btf_type *t) {
   t->type = bswap_32(t->type);
 }
 
-static int btf_type_size(const struct btf_type *t) {
+static int btf_typeARRAY_SIZE(const struct btf_type *t) {
   const int base_size = sizeof(struct btf_type);
   __u16 vlen = btf_vlen(t);
 
@@ -492,7 +495,7 @@ static int btf_type_size(const struct btf_type *t) {
   case BTF_KIND_DATASEC:
     return base_size + vlen * sizeof(struct btf_var_secinfo);
   default:
-    _pr_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
+    log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
     return -EINVAL;
   }
 }
@@ -557,13 +560,13 @@ static int btf_bswap_type_rest(struct btf_type *t) {
     }
     return 0;
   default:
-    _pr_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
+    log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
     return -EINVAL;
   }
 }
 
 static void *btf_add_type_offs_mem(btf_t *btf, size_t add_cnt) {
-  return ut_add_mem((void **)&btf->type_offs, &btf->type_offs_cap,
+  return array_append((void **)&btf->type_offs, &btf->type_offs_cap,
                     sizeof(__u32), btf->nr_types, BTF_MAX_NR_TYPES, add_cnt);
 }
 
@@ -588,11 +591,11 @@ static int btf_parse_type_sec(btf_t *btf) {
     if (btf->swapped_endian)
       btf_bswap_type_base(next_type);
 
-    type_size = btf_type_size(next_type);
+    type_size = btf_typeARRAY_SIZE(next_type);
     if (type_size < 0)
       return type_size;
     if (next_type + type_size > end_type) {
-      _pr_warn("BTF type [%d] is malformed\n", btf->start_id + btf->nr_types);
+      log_warn("BTF type [%d] is malformed\n", btf->start_id + btf->nr_types);
       return -EINVAL;
     }
 
@@ -608,7 +611,7 @@ static int btf_parse_type_sec(btf_t *btf) {
   }
 
   if (next_type != end_type) {
-    _pr_warn("BTF types data is malformed\n");
+    log_warn("BTF types data is malformed\n");
     return -EINVAL;
   }
 
@@ -620,7 +623,7 @@ static bool btf_is_modifiable(const btf_t *btf) {
 }
 
 void btf_free(btf_t *btf) {
-  if (IS_ERR_OR_NULL(btf)) {
+  if (is_error_or_null(btf)) {
     return;
   }
 
@@ -648,7 +651,7 @@ static btf_t *btf_new(const void *data, __u32 size, btf_t *base_btf) {
 
   btf = calloc(1, sizeof(struct btf_t));
   if (!btf)
-    return ERR_PTR(-ENOMEM);
+    return error_pointer(-ENOMEM);
 
   btf->nr_types = 0;
   btf->start_id = 1;
@@ -684,7 +687,7 @@ static btf_t *btf_new(const void *data, __u32 size, btf_t *base_btf) {
 done:
   if (err) {
     btf_free(btf);
-    return ERR_PTR(err);
+    return error_pointer(err);
   }
 
   return btf;
@@ -746,7 +749,7 @@ err_out:
   if (file) {
     fclose(file);
   }
-  return err ? ERR_PTR(err) : btf;
+  return err ? error_pointer(err) : btf;
 }
 
 static btf_t *btf_parse(const char *path) {
@@ -754,16 +757,16 @@ static btf_t *btf_parse(const char *path) {
   int err = 0;
 
   btf = btf_parse_raw(path);
-  err = get_error(btf);
+  err = error_from_pointer(btf);
   if (!err)
     return btf;
 
   if (err != -EPROTO)
-    return ERR_PTR(err);
+    return error_pointer(err);
 }
 
-static struct btf_t *vy_btf__parse(const char *path) {
-  return ut_err(btf_parse(path));
+static struct btf_t *btf_parse_vmlinux(const char *path) {
+  return error_to_null(btf_parse(path));
 }
 
 btf_t *btf_load_vmlinux() {
@@ -775,18 +778,18 @@ btf_t *btf_load_vmlinux() {
   int i, err;
 
   if (faccessat(AT_FDCWD, sysfs_btf_path, F_OK, AT_EACCESS) < 0) {
-    _pr_warn(
+    log_warn(
         "kernel BTF is missing at '%s', was CONFIG_DEBUG_INFO_BTF enabled?\n",
         sysfs_btf_path);
   } else {
-    btf = vy_btf__parse(sysfs_btf_path);
+    btf = btf_parse_vmlinux(sysfs_btf_path);
     if (!btf) {
       err = -errno;
-      _pr_warn("failed to read kernel BTF from '%s': %d\n", sysfs_btf_path,
+      log_warn("failed to read kernel BTF from '%s': %d\n", sysfs_btf_path,
                err);
       return NULL;
     }
-    _pr_debug("loaded kernel BTF from '%s'\n", sysfs_btf_path);
+    log_debug("loaded kernel BTF from '%s'\n", sysfs_btf_path);
     return btf;
   }
 }
@@ -846,7 +849,7 @@ static __s32 btf_find_by_name_kind(const struct btf *btf, int start_id,
       return i;
   }
 
-  return libbpf_err(-ENOENT);
+  return set_error_from_negative(-ENOENT);
 }
 
 __s32 btf__find_by_name_kind(const struct btf *btf, const char *type_name,
@@ -865,16 +868,16 @@ int btf_get_field_off(const char *struct_name, const char *field_name) {
 
   struct_id = btf__find_by_name_kind(btf, struct_name, BTF_KIND_STRUCT);
   if (struct_id < 0) {
-    verror("can't find structure %s", struct_name);
+    fatal("cannot find structure %s\n", struct_name);
   }
   type = btf__type_by_id(btf, struct_id);
   if (!type)
-    verror("can t get btf_type for %s", struct_name);
+    fatal("cannot get BTF type for %s\n", struct_name);
 
   member = (struct btf_member *)(type + 1);
   for (size_t i = 0; i < BTF_INFO_VLEN(type->info); ++i, ++member) {
     const char *cur_name = btf__name_by_offset(btf, member->name_off);
-    if (!cur_name || !vstreq(cur_name, field_name))
+    if (!cur_name || !string_equal(cur_name, field_name))
       continue;
 
     if (BTF_INFO_KFLAG(type->info))

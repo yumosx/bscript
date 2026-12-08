@@ -1,10 +1,13 @@
 #include <assert.h>
 
-#include "buffer.h"
+#include "event_buffer.h"
 #include "insn.h"
 #include "ir.h"
-#include "probe.h"
-#include "ut.h"
+#include "kernel.h"
+#include "log.h"
+#include "memory.h"
+#include "text.h"
+#include "vector.h"
 
 static prog_t *prog;
 static bb_t *curbb;
@@ -16,14 +19,14 @@ static bb_t *bb_new() {
   bb_t *bb = calloc(1, sizeof(*bb));
 
   bb->label = nlabel++;
-  bb->ir = vec_new();
-  bb->succ = vec_new();
-  bb->pred = vec_new();
-  bb->def_regs = vec_new();
-  bb->in_regs = vec_new();
-  bb->out_regs = vec_new();
+  bb->ir = vector_create();
+  bb->succ = vector_create();
+  bb->pred = vector_create();
+  bb->def_regs = vector_create();
+  bb->in_regs = vector_create();
+  bb->out_regs = vector_create();
 
-  vec_push(prog->bbs, bb);
+  vector_push(prog->bbs, bb);
 
   return bb;
 }
@@ -31,7 +34,7 @@ static bb_t *bb_new() {
 static ir_t *ir_new(int op) {
   ir_t *ir = calloc(1, sizeof(*ir));
   ir->op = op;
-  vec_push(curbb->ir, ir);
+  vector_push(curbb->ir, ir);
   return ir;
 }
 
@@ -118,7 +121,7 @@ static reg_t *imm(node_t *n) {
   return ir->r0;
 }
 
-static void push(node_t *value) { vec_push(prog->data, value); }
+static void push(node_t *value) { vector_push(prog->data, value); }
 
 static ir_t *init(node_t *var) {
   ir_t *ir;
@@ -200,7 +203,7 @@ static void gen_noret_call(node_t *call) {
 
   if (call->call.args) {
     rec = call->call.args->next;
-    _foreach(arg, rec->rec.args) { dyn_args(arg); }
+    LIST_FOR_EACH(arg, rec->rec.args) { dyn_args(arg); }
   }
 
   ir = ir_new(IR_CALL);
@@ -447,7 +450,7 @@ void gen_stmt(node_t *n) {
     gen_map_method(n);
     break;
   default:
-    verror("not match stmts type");
+    fatal("unsupported statement type\n");
     break;
   }
 }
@@ -460,17 +463,17 @@ int gen_ir(node_t *n) {
   jmp(bb);
   curbb = bb;
 
-  _foreach(head, n->probe.stmts) { gen_stmt(head); }
+  LIST_FOR_EACH(head, n->probe.stmts) { gen_stmt(head); }
 
   ir_exit();
   return 0;
 }
 
 prog_t *prog_new(node_t *n) {
-  prog_t *p = vmalloc(sizeof(*p));
+  prog_t *p = xmalloc(sizeof(*p));
   p->ast = n;
-  p->data = vec_new();
-  p->bbs = vec_new();
+  p->data = vector_create();
+  p->bbs = vector_create();
   return p;
 }
 
@@ -481,22 +484,22 @@ static void init_def_regs(bb_t *bb) {
   for (i = 0; i < bb->ir->len; i++) {
     ir = bb->ir->data[i];
     if (ir->r0) {
-      vec_union(bb->def_regs, ir->r0);
+      vector_add_unique(bb->def_regs, ir->r0);
     }
   }
 }
 
 static void ir_cfg(bb_t *bb, reg_t *reg) {
-  if (!reg || vec_contains(bb->def_regs, reg))
+  if (!reg || vector_contains(bb->def_regs, reg))
     return;
 
-  if (!vec_union(bb->in_regs, reg))
+  if (!vector_add_unique(bb->in_regs, reg))
     return;
 
   for (int i = 0; i < bb->pred->len; i++) {
     bb_t *pred = bb->pred->data[i];
 
-    if (vec_union(pred->out_regs, reg)) {
+    if (vector_add_unique(pred->out_regs, reg)) {
       ir_cfg(pred, reg);
     }
   }
@@ -540,7 +543,7 @@ static void ir_set_end(reg_t *reg, int ic) {
 }
 
 static void ir_trans(bb_t *bb) {
-  vec_t *v = vec_new();
+  vec_t *v = vector_create();
   ir_t *ir, *ir2;
   int i;
 
@@ -548,7 +551,7 @@ static void ir_trans(bb_t *bb) {
     ir = bb->ir->data[i];
 
     if (!ir->r0 || !ir->r1) {
-      vec_push(v, ir);
+      vector_push(v, ir);
       continue;
     }
 
@@ -558,17 +561,17 @@ static void ir_trans(bb_t *bb) {
     ir2->op = IR_MOV;
     ir2->r0 = ir->r0;
     ir2->r2 = ir->r1;
-    vec_push(v, ir2);
+    vector_push(v, ir2);
 
     ir->r1 = ir->r0;
-    vec_push(v, ir);
+    vector_push(v, ir);
   }
 
   bb->ir = v;
 }
 
 static vec_t *ir_collect(prog_t *prog) {
-  vec_t *vec = vec_new();
+  vec_t *vec = vector_create();
   int ic = 1;
   int i, j, k;
   bb_t *bb;
@@ -582,7 +585,7 @@ static vec_t *ir_collect(prog_t *prog) {
 
       if (ir->r0 && !ir->r0->def) {
         ir->r0->def = ic;
-        vec_push(vec, ir->r0);
+        vector_push(vec, ir->r0);
       }
 
       ir_set_end(ir->r1, ic);

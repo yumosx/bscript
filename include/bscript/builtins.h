@@ -1,8 +1,8 @@
-#ifndef FUNC_H
-#define FUNC_H
+#ifndef BSCRIPT_BUILTINS_H
+#define BSCRIPT_BUILTINS_H
 
 #include "ast.h"
-#include "bpflib.h"
+#include "bpf_program.h"
 
 typedef struct builtin_t {
   const char *name;

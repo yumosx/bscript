@@ -17,9 +17,25 @@
 | `build/` | 编译器、目标文件、依赖文件和测试程序 |
 | `.github/workflows/` | 持续集成配置 |
 
+## 核心模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `lexer`、`parser`、`ast` | 词法分析、语法分析和语法树 |
+| `semantic`、`symbol_table` | 类型标注、作用域和符号管理 |
+| `ir`、`codegen`、`bpf_program` | 中间表示、eBPF 指令生成与程序构建 |
+| `builtins` | DSL 内置函数 |
+| `kernel`、`event_buffer` | 内核交互、事件缓冲与用户态输出 |
+| `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |
+| `log`、`histogram` | 日志、错误处理和直方图输出 |
+| `main` | 命令行入口和程序生命周期 |
+
 ## 命名与依赖约定
 
-- C 源码使用小写字母和下划线命名，例如 `test_lexer.c`。
+- C 源码使用完整、明确的小写下划线名称，例如 `symbol_table.c`，不使用 `ut`、`func`、`gen` 等含糊缩写。
+- 项目头文件的保护宏统一使用 `BSCRIPT_<MODULE>_H`。
+- 基础模块不得反向依赖编译器、代码生成或内核模块。
+- `vector` 不拥有元素所有权；`vector_destroy()` 只释放容器，元素由调用方释放。
 - 模块公开声明放在 `include/bscript/`；仅供内部使用的声明不要放入公共头文件。
 - 项目源码可以依赖 `include/bscript/`，测试可以依赖项目头文件和 `tests/include/`。
 - 生产代码不得依赖 `tests/` 或 `examples/`。
@@ -46,3 +62,5 @@ make CC=clang CFLAGS="-Wall -Wextra -g -O0"
 ```
 
 根 Makefile 统一维护源文件发现、头文件搜索路径、依赖生成和构建产物位置。CI 与本地开发使用相同的命令，避免维护多套相互漂移的构建规则。
+
+日志级别通过 `BSCRIPT_LOG_LEVEL` 设置，可选值为 `warn`、`info` 和 `debug`，默认值为 `info`。
