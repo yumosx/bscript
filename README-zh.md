@@ -37,8 +37,8 @@ test -r /sys/kernel/btf/vmlinux
 ```shell
 git clone https://github.com/yumosx/bscript.git
 cd bscript
-make -C lang
-sudo ./lang/bscript lang/main.vnt
+make
+sudo ./build/bscript examples/tracepoint/open_exit.vnt
 ```
 
 `bscript` 接收一个脚本路径作为参数。程序会持续追踪事件，按 `Ctrl-C` 停止；停止后会输出已创建的 map。
@@ -46,7 +46,7 @@ sudo ./lang/bscript lang/main.vnt
 也可以直接运行内置示例：
 
 ```shell
-sudo ./lang/bscript tools/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.vnt
 ```
 
 ## 基本语法
@@ -210,16 +210,41 @@ probe sys_enter_execve {
 
 使用 map 计数时无需在每次事件中调用 `out()`；按 `Ctrl-C` 停止脚本后，bscript 会在用户态输出 map 的键和值。
 
+## 开发与测试
+
+```shell
+make          # 构建 build/bscript
+make test     # 运行单元测试
+make clean    # 删除所有构建产物
+make check    # 检查代码格式并运行 cppcheck
+make fmt      # 使用 clang-format 格式化代码
+```
+
+项目按职责划分目录：
+
+```text
+bscript/
+├── src/               # 编译器与运行时实现
+├── include/bscript/   # 项目头文件
+├── tests/             # 单元测试、测试支持代码和测试头文件
+├── examples/          # tracepoint 与 kprobe 示例
+├── docs/              # 使用指南和项目文档
+├── build/             # 构建产物，不纳入版本控制
+└── Makefile           # 统一构建入口
+```
+
+详细约定见[项目结构说明](docs/project-layout.md)。
+
 ## 示例脚本
 
 仓库提供了面向不同子系统的脚本：
 
-- [内存追踪](tools/tracepoint/mmap.vnt)：记录 `mmap` 的长度和文件描述符；
-- [文件打开](tools/tracepoint/open.vnt)：记录打开文件的路径；
-- [缺页异常](tools/tracepoint/fault.vnt)：按进程统计用户态缺页异常；
-- [内核缺页处理](tools/kprobe/file_fault.vnt)：通过 kprobe 统计触发 `filemap_fault` 的进程。
+- [内存追踪](examples/tracepoint/mmap.vnt)：记录 `mmap` 的长度和文件描述符；
+- [文件打开](examples/tracepoint/open.vnt)：记录打开文件的路径；
+- [缺页异常](examples/tracepoint/fault.vnt)：按进程统计用户态缺页异常；
+- [内核缺页处理](examples/kprobe/file_fault.vnt)：通过 kprobe 统计触发 `filemap_fault` 的进程。
 
-更多示例见 [`tools/tracepoint/`](tools/tracepoint/) 和 [`tools/kprobe/`](tools/kprobe/)，分类说明见[工具指南](tools/doc-zh.md)。
+更多示例见 [`examples/tracepoint/`](examples/tracepoint/) 和 [`examples/kprobe/`](examples/kprobe/)，分类说明见[工具指南](docs/tools-zh.md)。
 
 ## 许可证
 

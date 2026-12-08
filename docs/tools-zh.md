@@ -7,19 +7,19 @@
 在项目根目录构建编译器：
 
 ```shell
-make -C lang
+make
 ```
 
 将本文示例保存为 `.vnt` 文件，然后运行：
 
 ```shell
-sudo ./lang/bscript path/to/example.vnt
+sudo ./build/bscript path/to/example.vnt
 ```
 
 也可以直接运行仓库中的脚本，例如：
 
 ```shell
-sudo ./lang/bscript tools/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.vnt
 ```
 
 脚本会持续运行，按 `Ctrl-C` 停止。tracepoint 的可用字段取决于当前内核，可通过以下命令检查：
@@ -66,7 +66,7 @@ probe sys_enter_mmap {
 }
 ```
 
-对应脚本：[`tracepoint/mmap.vnt`](tracepoint/mmap.vnt)。
+对应脚本：[`examples/tracepoint/mmap.vnt`](../examples/tracepoint/mmap.vnt)。
 
 ### brk：统计堆扩展调用
 
@@ -87,7 +87,7 @@ probe sys_enter_brk {
 }
 ```
 
-对应脚本：[`tracepoint/brk.vnt`](tracepoint/brk.vnt)。
+对应脚本：[`examples/tracepoint/brk.vnt`](../examples/tracepoint/brk.vnt)。
 
 ### vmscan：观察内存回收
 
@@ -112,7 +112,7 @@ probe page_fault_user {
 }
 ```
 
-对应脚本：[`tracepoint/fault.vnt`](tracepoint/fault.vnt)。
+对应脚本：[`examples/tracepoint/fault.vnt`](../examples/tracepoint/fault.vnt)。
 
 ## 文件系统
 
@@ -133,7 +133,7 @@ probe ext4_da_write_begin {
 }
 ```
 
-对应脚本：[`tracepoint/ext.vnt`](tracepoint/ext.vnt)。
+对应脚本：[`examples/tracepoint/ext.vnt`](../examples/tracepoint/ext.vnt)。
 
 ### sys_enter_open：记录打开的文件
 
@@ -152,7 +152,7 @@ probe sys_enter_open {
 
 `open(2)` 与 `openat(2)` 是不同的系统调用。如果还需要追踪 `openat(2)`，请检查其 `format` 文件并使用对应的字段。
 
-对应脚本：[`tracepoint/open.vnt`](tracepoint/open.vnt)。
+对应脚本：[`examples/tracepoint/open.vnt`](../examples/tracepoint/open.vnt)。
 
 ### sys_enter_sync：记录数据同步调用
 
@@ -206,7 +206,7 @@ probe net_dev_start_xmit {
 }
 ```
 
-对应脚本：[`tracepoint/net_dev.vnt`](tracepoint/net_dev.vnt)。
+对应脚本：[`examples/tracepoint/net_dev.vnt`](../examples/tracepoint/net_dev.vnt)。
 
 ### consume_skb 与 kfree_skb：观察 skb 释放
 
@@ -236,7 +236,7 @@ probe kfree_skb {
 
 这些事件只能说明 skb 被释放，不能单独据此判断数据包异常丢失。分析丢包时还需要结合释放原因、协议栈路径和其他网络指标。
 
-对应脚本：[`tracepoint/consume_skb.vnt`](tracepoint/consume_skb.vnt)。
+对应脚本：[`examples/tracepoint/consume_skb.vnt`](../examples/tracepoint/consume_skb.vnt)。
 
 ## 安全与审计
 
@@ -255,4 +255,4 @@ probe sys_enter_renameat2 {
 
 该脚本记录的是系统调用入口，不代表重命名已经成功。如需确认结果，还应同时追踪对应的退出事件并检查返回值。
 
-对应脚本：[`tracepoint/rname_ex.vnt`](tracepoint/rname_ex.vnt)。
+对应脚本：[`examples/tracepoint/rname_ex.vnt`](../examples/tracepoint/rname_ex.vnt)。

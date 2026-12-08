@@ -37,8 +37,8 @@ The first check applies to tracepoints. The second applies to kprobes that need 
 ```shell
 git clone https://github.com/yumosx/bscript.git
 cd bscript
-make -C lang
-sudo ./lang/bscript lang/main.vnt
+make
+sudo ./build/bscript examples/tracepoint/open_exit.vnt
 ```
 
 `bscript` accepts one script path as its argument. It continues tracing until you press `Ctrl-C`, then prints the maps created by the script.
@@ -46,7 +46,7 @@ sudo ./lang/bscript lang/main.vnt
 You can also run one of the included examples:
 
 ```shell
-sudo ./lang/bscript tools/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.vnt
 ```
 
 ## Language basics
@@ -210,16 +210,41 @@ probe sys_enter_execve {
 
 You do not need to call `out()` for every counted event. When you stop the script with `Ctrl-C`, bscript prints the map keys and values in user space.
 
+## Development and testing
+
+```shell
+make          # Build build/bscript
+make test     # Run unit tests
+make clean    # Remove all build artifacts
+make check    # Check formatting and run cppcheck
+make fmt      # Format code with clang-format
+```
+
+The repository is organized by responsibility:
+
+```text
+bscript/
+├── src/               # Compiler and runtime implementation
+├── include/bscript/   # Project headers
+├── tests/             # Unit tests, support code, and test headers
+├── examples/          # Tracepoint and kprobe examples
+├── docs/              # Usage guides and project documentation
+├── build/             # Generated artifacts; not version-controlled
+└── Makefile           # Unified build entry point
+```
+
+See the [project layout guide](docs/project-layout.md) for the directory conventions.
+
 ## Examples
 
 The repository includes scripts for several subsystems:
 
-- [Memory tracing](tools/tracepoint/mmap.vnt): record `mmap` lengths and file descriptors;
-- [File opens](tools/tracepoint/open.vnt): record opened file paths;
-- [Page faults](tools/tracepoint/fault.vnt): count user-space page faults by process;
-- [Kernel fault handling](tools/kprobe/file_fault.vnt): use a kprobe to count processes entering `filemap_fault`.
+- [Memory tracing](examples/tracepoint/mmap.vnt): record `mmap` lengths and file descriptors;
+- [File opens](examples/tracepoint/open.vnt): record opened file paths;
+- [Page faults](examples/tracepoint/fault.vnt): count user-space page faults by process;
+- [Kernel fault handling](examples/kprobe/file_fault.vnt): use a kprobe to count processes entering `filemap_fault`.
 
-See [`tools/tracepoint/`](tools/tracepoint/) and [`tools/kprobe/`](tools/kprobe/) for more examples. Chinese descriptions are available in the [tool guide](tools/doc-zh.md).
+See [`examples/tracepoint/`](examples/tracepoint/) and [`examples/kprobe/`](examples/kprobe/) for more examples. Chinese descriptions are available in the [tool guide](docs/tools-zh.md).
 
 ## License
 

@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../lang/include/test_framework.h"
-#include "../lang/include/lexer.h"
+#include "test_framework.h"
+#include "lexer.h"
 
 test_suite_t* g_current_suite;
 
