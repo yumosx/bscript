@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "ast.h"
+#include "bpf_program.h"
 #include "sema.h"
 
 /*
@@ -121,5 +122,8 @@ void ir_allocate(ir_program *prog);
 
 /* Debug rendering used by tests and by --dump-ir. */
 void ir_dump(const ir_program *prog, FILE *stream);
+
+/* Emits the probe as eBPF instructions; perf_fd is the perf event array. */
+void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd);
 
 #endif
