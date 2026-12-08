@@ -1,6 +1,9 @@
+#include "bpf_program.h"
+
 #include <assert.h>
 
-#include "bpf_program.h"
+#include "insn.h"
+#include "memory.h"
 
 ebpf_t *ebpf_new() {
   ebpf_t *code = xcalloc(1, sizeof(*code));

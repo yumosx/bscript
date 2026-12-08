@@ -1,10 +1,9 @@
 #ifndef BSCRIPT_IR_H
 #define BSCRIPT_IR_H
 
-#include "semantic.h"
 #include "ast.h"
-#include "lexer.h"
-#include "parser.h"
+#include "bpf_program.h"
+#include "vector.h"
 
 enum {
   IR_ADD = 1,

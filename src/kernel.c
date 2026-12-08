@@ -1,3 +1,5 @@
+#include "kernel.h"
+
 #include <byteswap.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -9,23 +11,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/param.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#include "semantic.h"
-#include "kernel.h"
 #include "log.h"
 #include "memory.h"
+#include "semantic.h"
 #include "text.h"
 #include "vector.h"
 
 #define LOG_BUF_SIZE 1 << 20
 char bpf_log_buf[LOG_BUF_SIZE];
 
-static __u64 ptr_to_u64(const void *ptr) { return (__u64)(unsigned long)ptr; }
+static __u64 ptr_to_u64(const void *ptr) {
+  return (__u64)(unsigned long)ptr;
+}
 
 int _bpf(enum bpf_cmd cmd, union bpf_attr *attr) {
   int r = (int)syscall(__NR_bpf, cmd, attr, sizeof(*attr));
@@ -213,12 +217,12 @@ int bpf_read_field(field_t *field) {
   unsigned long offs, size, sign, len = 0;
   char line[0x80];
 
-  fmt = file_open_format("r", "/sys/kernel/debug/tracing/events/%s/format", field->name);
+  fmt = file_open_format("r", "/sys/kernel/debug/tracing/events/%s/format",
+                         field->name);
 
   if (!fmt) {
-    fclose(fmt);
-    error("can't open the file");
-    return;
+    log_error("cannot open tracepoint format for %s\n", field->name);
+    return -errno;
   }
 
   char *save, *offs_s, *size_s, *sign_s;
@@ -268,7 +272,9 @@ const char *reg_names[] = {"r15",   "r14", "r13", "r12",     "bp", "bx",
                            "dx",    "si",  "di",  "orig_ax", "ip", "cs",
                            "flags", "sp",  "ss",  NULL};
 
-int arch_reg_width(void) { return sizeof(uint64_t); }
+int arch_reg_width(void) {
+  return sizeof(uint64_t);
+}
 
 int arch_reg_atoi(const char *name) {
   int reg;
@@ -371,7 +377,9 @@ int bpf_map_delete(int fd, void *key, void *val) {
   return bpf_map_op(BPF_MAP_DELETE_ELEM, fd, key, val, 0);
 }
 
-int bpf_map_close(int fd) { close(fd); }
+int bpf_map_close(int fd) {
+  close(fd);
+}
 
 int perf_event_enable(int id) {
   if (ioctl(id, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP)) {
@@ -439,7 +447,9 @@ static int btf_parse_hdr(btf_t *btf) {
   return 0;
 }
 
-__u32 btf__type_cnt(const btf_t *btf) { return btf->start_id + btf->nr_types; }
+__u32 btf__type_cnt(const btf_t *btf) {
+  return btf->start_id + btf->nr_types;
+}
 
 static int btf_parse_str_sec(btf_t *btf) {
   const struct btf_header *hdr = btf->hdr;
@@ -567,7 +577,7 @@ static int btf_bswap_type_rest(struct btf_type *t) {
 
 static void *btf_add_type_offs_mem(btf_t *btf, size_t add_cnt) {
   return array_append((void **)&btf->type_offs, &btf->type_offs_cap,
-                    sizeof(__u32), btf->nr_types, BTF_MAX_NR_TYPES, add_cnt);
+                      sizeof(__u32), btf->nr_types, BTF_MAX_NR_TYPES, add_cnt);
 }
 
 static int btf_add_type_idx_entry(btf_t *btf, __u32 type_off) {
@@ -774,7 +784,7 @@ btf_t *btf_load_vmlinux() {
   char path[PATH_MAX + 1];
 
   struct utsname buf;
-  struct btf *btf;
+  btf_t *btf;
   int i, err;
 
   if (faccessat(AT_FDCWD, sysfs_btf_path, F_OK, AT_EACCESS) < 0) {
@@ -796,14 +806,14 @@ btf_t *btf_load_vmlinux() {
 
 struct btf_type *btf_type_by_id(const btf_t *btf, __u32 type_id) {
   if (type_id == 0)
-    return;
+    return NULL;
   if (type_id < btf->start_id)
     return btf_type_by_id(btf->base_btf, type_id);
 
   return btf->types_data + btf->type_offs[type_id - btf->start_id];
 }
 
-const struct btf_type *btf__type_by_id(btf_t *btf, __u32 type_id) {
+const struct btf_type *btf__type_by_id(const btf_t *btf, __u32 type_id) {
   if (type_id >= btf->start_id + btf->nr_types)
     return errno = EINVAL, NULL;
 
@@ -828,7 +838,7 @@ const char *btf__name_by_offset(const btf_t *btf, __u32 offset) {
   return btf__str_by_offset(btf, offset);
 }
 
-static __s32 btf_find_by_name_kind(const struct btf *btf, int start_id,
+static __s32 btf_find_by_name_kind(const btf_t *btf, int start_id,
                                    const char *type_name, __u32 kind) {
   __u32 i, nr_types = btf__type_cnt(btf);
   if (kind == BTF_KIND_UNKN || !strcmp(type_name, "void")) {
@@ -852,7 +862,7 @@ static __s32 btf_find_by_name_kind(const struct btf *btf, int start_id,
   return set_error_from_negative(-ENOENT);
 }
 
-__s32 btf__find_by_name_kind(const struct btf *btf, const char *type_name,
+__s32 btf__find_by_name_kind(const btf_t *btf, const char *type_name,
                              __u32 kind) {
   return btf_find_by_name_kind(btf, 1, type_name, kind);
 }

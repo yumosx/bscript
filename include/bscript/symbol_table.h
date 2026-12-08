@@ -1,8 +1,10 @@
 #ifndef BSCRIPT_SYMBOL_TABLE_H
 #define BSCRIPT_SYMBOL_TABLE_H
 
-#include "ast.h"
+#include <linux/bpf.h>
 #include <stdbool.h>
+
+#include "ast.h"
 
 typedef enum {
   SYM_NONE,

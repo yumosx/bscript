@@ -4,8 +4,6 @@
 #include "parser.h"
 #include "test_framework.h"
 
-test_suite_t *g_current_suite;
-
 static node_t *parse(char *source) {
   lexer_t *lexer = lexer_init(source);
   parser_t *parser = parser_init(lexer);
@@ -39,8 +37,8 @@ TEST_SUITE(parser_tests) {
 }
 
 void test_syscall_probe(test_suite_t *suite) {
-  node_t *node = parse(
-      "probe syscall:sys_enter_execve { out(\"%s\\n\", comm()); }");
+  node_t *node =
+      parse("probe syscall:sys_enter_execve { out(\"%s\\n\", comm()); }");
 
   ASSERT_NOT_NULL(node);
   ASSERT_EQ(NODE_PROBE, node->type);
@@ -71,11 +69,10 @@ void test_kprobe(test_suite_t *suite) {
 }
 
 void test_mixed_probes_and_begin(test_suite_t *suite) {
-  node_t *head = parse(
-      "BEGIN { }"
-      "probe syscall:sys_enter_execve { }"
-      "kprobe dev_queue_xmit { }"
-      "probe exceptions:page_fault_user { }");
+  node_t *head = parse("BEGIN { }"
+                       "probe syscall:sys_enter_execve { }"
+                       "kprobe dev_queue_xmit { }"
+                       "probe exceptions:page_fault_user { }");
   node_t *node = head;
 
   ASSERT_EQ(NODE_TEST, node->type);

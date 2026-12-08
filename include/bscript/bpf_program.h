@@ -6,10 +6,6 @@
 #include "ast.h"
 #include "event_buffer.h"
 #include "symbol_table.h"
-#include "log.h"
-#include "memory.h"
-#include "text.h"
-#include "vector.h"
 
 typedef struct ebpf_t {
   char *name;

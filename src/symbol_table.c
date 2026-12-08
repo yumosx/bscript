@@ -1,7 +1,10 @@
+#include "symbol_table.h"
+
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "symbol_table.h"
+#include "kernel.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"

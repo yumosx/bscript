@@ -1,7 +1,8 @@
+#include "ast.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "ast.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"

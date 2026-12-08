@@ -3,8 +3,6 @@
 #include "test_framework.h"
 #include "vector.h"
 
-test_suite_t *g_current_suite;
-
 void test_push_and_growth(test_suite_t *suite);
 void test_unique_elements(test_suite_t *suite);
 void test_destroy_empty_vector(test_suite_t *suite);

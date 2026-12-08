@@ -7,7 +7,8 @@
 
 #include "log.h"
 
-static void *allocation_pointer(void *base, size_t length, size_t element_size) {
+static void *allocation_pointer(void *base, size_t length,
+                                size_t element_size) {
   return (unsigned char *)base + length * element_size;
 }
 

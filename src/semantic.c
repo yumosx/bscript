@@ -1,9 +1,12 @@
+#include "semantic.h"
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "semantic.h"
 #include "builtins.h"
+#include "insn.h"
+#include "kernel.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"
@@ -408,7 +411,6 @@ static int do_list(node_t *head, ebpf_t *ctx) {
 }
 
 void sema(node_t *node, ebpf_t *ctx) {
-
   get_annot(node, ctx);
 
   switch (node->type) {

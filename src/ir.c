@@ -1,13 +1,18 @@
+#include "ir.h"
+
 #include <assert.h>
+#include <stdlib.h>
 
 #include "event_buffer.h"
 #include "insn.h"
-#include "ir.h"
 #include "kernel.h"
 #include "log.h"
 #include "memory.h"
+#include "semantic.h"
 #include "text.h"
 #include "vector.h"
+
+static void dyn_args(node_t *dst);
 
 static prog_t *prog;
 static bb_t *curbb;
@@ -121,7 +126,9 @@ static reg_t *imm(node_t *n) {
   return ir->r0;
 }
 
-static void push(node_t *value) { vector_push(prog->data, value); }
+static void push(node_t *value) {
+  vector_push(prog->data, value);
+}
 
 static ir_t *init(node_t *var) {
   ir_t *ir;
@@ -203,7 +210,9 @@ static void gen_noret_call(node_t *call) {
 
   if (call->call.args) {
     rec = call->call.args->next;
-    LIST_FOR_EACH(arg, rec->rec.args) { dyn_args(arg); }
+    LIST_FOR_EACH(arg, rec->rec.args) {
+      dyn_args(arg);
+    }
   }
 
   ir = ir_new(IR_CALL);
@@ -363,7 +372,7 @@ void dyn_str_store(node_t *dst) {
   }
 }
 
-void dyn_args(node_t *dst) {
+static void dyn_args(node_t *dst) {
   switch (dst->annot.type) {
   case TYPE_INT:
     dyn_int_store(dst);
@@ -463,7 +472,9 @@ int gen_ir(node_t *n) {
   jmp(bb);
   curbb = bb;
 
-  LIST_FOR_EACH(head, n->probe.stmts) { gen_stmt(head); }
+  LIST_FOR_EACH(head, n->probe.stmts) {
+    gen_stmt(head);
+  }
 
   ir_exit();
   return 0;

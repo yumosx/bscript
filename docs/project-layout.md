@@ -51,7 +51,8 @@
 make          # 构建 build/bscript
 make test     # 构建并运行 tests/unit/ 下的所有测试程序
 make clean    # 删除 build/
-make check    # 检查代码格式并运行静态分析
+make check    # 检查头文件、代码格式并运行静态分析
+make check-headers  # 逐个验证公共头文件可以独立编译
 make fmt      # 格式化项目源码和测试代码
 ```
 
@@ -62,5 +63,7 @@ make CC=clang CFLAGS="-Wall -Wextra -g -O0"
 ```
 
 根 Makefile 统一维护源文件发现、头文件搜索路径、依赖生成和构建产物位置。CI 与本地开发使用相同的命令，避免维护多套相互漂移的构建规则。
+
+代码格式由根目录 `.clang-format` 统一约定：2 空格缩进、80 列、系统头文件与项目头文件分组。公共头文件必须自包含，不得依赖其他头文件的传递包含；循环依赖应通过前置声明或调整依赖方向消除。
 
 日志级别通过 `BSCRIPT_LOG_LEVEL` 设置，可选值为 `warn`、`info` 和 `debug`，默认值为 `info`。

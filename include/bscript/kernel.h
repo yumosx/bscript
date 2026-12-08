@@ -1,8 +1,15 @@
 #ifndef BSCRIPT_KERNEL_H
 #define BSCRIPT_KERNEL_H
 
-#include "semantic.h"
 #include <linux/btf.h>
+#include <linux/perf_event.h>
+#include <poll.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <sys/types.h>
+
+#include "ast.h"
+#include "bpf_program.h"
 
 typedef struct profile {
   int *efds;
@@ -25,7 +32,7 @@ typedef struct btf_t {
   __u32 *type_offs;
   size_t type_offs_cap;
   __u32 nr_types;
-  struct btf *base_btf;
+  struct btf_t *base_btf;
   int start_id;
   int start_str_off;
   void *strs_data;
@@ -76,6 +83,7 @@ extern int bpf_map_create(enum bpf_map_type type, int key_sz, int val_sz,
                           int entries);
 extern int bpf_map_update(int fd, void *key, void *val, int flags);
 extern int bpf_map_lookup(int fd, void *key, void *val);
+extern int bpf_map_next(int fd, void *key, void *next_key);
 extern int bpf_read_field(field_t *field);
 extern int bpf_test_attach(ebpf_t *e);
 extern int bpf_get_probe_id(char *name);

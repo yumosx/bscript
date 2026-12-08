@@ -5,8 +5,6 @@
 #include "memory.h"
 #include "test_framework.h"
 
-test_suite_t *g_current_suite;
-
 void test_zero_initialization(test_suite_t *suite);
 void test_array_growth(test_suite_t *suite);
 void test_array_rejects_invalid_requests(test_suite_t *suite);

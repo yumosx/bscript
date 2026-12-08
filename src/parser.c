@@ -1,3 +1,5 @@
+#include "parser.h"
+
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -5,7 +7,6 @@
 #include <string.h>
 
 #include "lexer.h"
-#include "parser.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"
@@ -28,8 +29,8 @@ static void advance(parser_t *parser) {
 }
 
 static void bad_token(parser_t *parser, token_type type, bool is_next) {
-  const char *actual = is_next ? parser->next_tok->literal
-                               : parser->this_tok->literal;
+  const char *actual =
+      is_next ? parser->next_tok->literal : parser->this_tok->literal;
 
   fatal("expected %s token, got '%s'\n", token_to_str(type), actual);
 }

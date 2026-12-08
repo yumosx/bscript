@@ -1,9 +1,10 @@
+#include "lexer.h"
+
 #include <ctype.h>
 #include <err.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "lexer.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"
@@ -64,7 +65,6 @@ static void advance_char(lexer_t *l) {
 static void skip_whitespace(lexer_t *l) {
   while (l->ch &&
          (l->ch == ' ' || l->ch == '\n' || l->ch == '\r' || l->ch == '\t')) {
-
     advance_char(l);
   }
 }

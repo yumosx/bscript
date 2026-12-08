@@ -1,12 +1,15 @@
+#include "builtins.h"
+
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "event_buffer.h"
-#include "builtins.h"
+#include "insn.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"
-#include "vector.h"
 
 static int annot_rint(node_t *n) {
   n->annot.type = TYPE_INT;
@@ -220,4 +223,6 @@ static builtin_t global_methods[] = {
     builtin("hist", annot_hist, NULL),
 };
 
-int global_method(node_t *map) { return 0; }
+int global_method(node_t *map) {
+  return 0;
+}

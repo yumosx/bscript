@@ -1,16 +1,19 @@
+#define _GNU_SOURCE
+#include "event_buffer.h"
+
 #include <assert.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <linux/bpf.h>
 #include <linux/version.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/queue.h>
 #include <unistd.h>
 
-#include "event_buffer.h"
-#include "errno.h"
 #include "kernel.h"
 #include "log.h"
 #include "memory.h"
@@ -50,7 +53,7 @@ static struct ret_value event_handle(event_t *ev, size_t size) {
   return (struct ret_value){};
 }
 
-void evqueue_init(evpipe_t *evp, uint32_t cpu, size_t size) {
+int evqueue_init(evpipe_t *evp, uint32_t cpu, size_t size) {
   struct perf_event_attr attr = {0};
   evqueue_t *q = &evp->q[cpu];
   int err;
@@ -283,7 +286,7 @@ int cmp_node(node_t *node, const void *a, const void *b) {
   }
 }
 
-void cmp_map(const void *ak, const void *bk, void *_map) {
+int cmp_map(const void *ak, const void *bk, void *_map) {
   node_t *map = _map;
   node_t *rec = map->map.args;
   const void *av = ak + rec->annot.size;
@@ -317,7 +320,6 @@ void map_dump(node_t *map) {
 
   for (err = bpf_map_next(fd, key, key); !err;
        err = bpf_map_next(fd, key - rsize, key)) {
-
     err = bpf_map_lookup(fd, key, val);
     if (err)
       goto out_free;

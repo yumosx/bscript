@@ -22,8 +22,10 @@ TEST_TARGETS := $(patsubst $(TEST_DIR)/unit/%.c,$(BUILD_DIR)/tests/%,$(TEST_SOUR
 TEST_LIBS := $(BUILD_DIR)/obj/lexer.o $(BUILD_DIR)/obj/parser.o $(BUILD_DIR)/obj/ast.o $(BUILD_DIR)/obj/memory.o $(BUILD_DIR)/obj/vector.o $(BUILD_DIR)/obj/text.o $(BUILD_DIR)/obj/log.o
 
 FORMAT_SOURCES := $(SOURCES) $(wildcard include/bscript/*.h) $(TEST_SOURCES) $(wildcard $(TEST_DIR)/support/*.c) $(wildcard $(TEST_DIR)/include/*.h)
+PUBLIC_HEADERS := $(wildcard include/bscript/*.h) $(wildcard $(TEST_DIR)/include/*.h)
+HEADER_STAMPS := $(patsubst %.h,$(BUILD_DIR)/headers/%.stamp,$(PUBLIC_HEADERS))
 
-.PHONY: all test clean fmt check
+.PHONY: all test clean fmt check check-headers
 
 all: $(TARGET)
 
@@ -47,9 +49,16 @@ $(BUILD_DIR)/tests/%.o: $(TEST_DIR)/%.c
 fmt:
 	clang-format -i $(FORMAT_SOURCES)
 
-check:
+check: check-headers
 	clang-format --dry-run --Werror $(FORMAT_SOURCES)
 	cppcheck --enable=all --error-exitcode=1 --suppress=missingIncludeSystem -Iinclude/bscript -I$(TEST_DIR)/include $(SRC_DIR) $(TEST_DIR)
+
+check-headers: $(HEADER_STAMPS)
+
+$(BUILD_DIR)/headers/%.stamp: %.h
+	@mkdir -p $(dir $@)
+	printf '#include "%s"\n' "$(notdir $<)" | $(CC) $(CPPFLAGS) -I$(TEST_DIR)/include -std=gnu11 -Wall -Wextra -Werror -x c -fsyntax-only -
+	@touch $@
 
 clean:
 	rm -rf $(BUILD_DIR)

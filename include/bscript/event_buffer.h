@@ -2,6 +2,8 @@
 #define BSCRIPT_EVENT_BUFFER_H
 
 #include <linux/perf_event.h>
+#include <poll.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/queue.h>
 

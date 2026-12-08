@@ -5,8 +5,6 @@
 #include "test_framework.h"
 #include "text.h"
 
-test_suite_t *g_current_suite;
-
 void test_duplicate_and_compare(test_suite_t *suite);
 void test_unescape(test_suite_t *suite);
 void test_unescape_trailing_backslash(test_suite_t *suite);

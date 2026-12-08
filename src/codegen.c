@@ -1,5 +1,7 @@
 #include "builtins.h"
+#include "insn.h"
 #include "ir.h"
+#include "kernel.h"
 
 static struct bpf_insn *at;
 

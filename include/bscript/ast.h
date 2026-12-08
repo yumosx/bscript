@@ -1,9 +1,11 @@
 #ifndef BSCRIPT_AST_H
 #define BSCRIPT_AST_H
 
-#include "op.h"
 #include <stdbool.h>
-#include <unistd.h>
+#include <stddef.h>
+#include <sys/types.h>
+
+#include "op.h"
 
 typedef enum node_type {
   NODE_SCRIPT,
