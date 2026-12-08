@@ -352,11 +352,11 @@ static void run_error_case(const error_case_t *test_case) {
 }
 
 static const script_case_t script_cases[] = {
-    {"map_declaration", "map enter : hash<int, str>;\nprobe p:e { }",
+    {"map_declaration", "map enter: str[int];\nprobe p:e { }",
      "(map-decl $enter hash int str) (probe \"p/e\")"},
 
     {"map_declaration_shared",
-     "map enter : hash<int, str>;\n"
+     "map enter: str[int];\n"
      "probe a:b { enter[pid()] := args->filename; }\n"
      "probe c:d { out(\"%s\", enter[pid()]); }",
      "(map-decl $enter hash int str) "

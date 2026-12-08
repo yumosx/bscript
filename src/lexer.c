@@ -207,6 +207,9 @@ token_t *lexer_next_token(lexer_t *lexer) {
   case '#':
     return make_token(lexer, TOKEN_HASH, "#");
 
+  case '@':
+    return make_token(lexer, TOKEN_AT, "@");
+
   case '/':
     if (lexer->input[lexer->read_pos] == '/') {
       while (lexer->input[lexer->pos] != '\n' &&

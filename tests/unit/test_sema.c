@@ -278,7 +278,7 @@ void test_out_requires_literal(test_suite_t *suite) {
 /* Maps */
 
 void test_map_declaration_and_use(test_suite_t *suite) {
-  result r = analyze("map enter : hash<int, str>;\n"
+  result r = analyze("map enter: str[int];\n"
                      "probe p:e { enter[pid()] := comm(); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
@@ -297,7 +297,7 @@ void test_undeclared_map(test_suite_t *suite) {
 }
 
 void test_map_key_type(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\n"
+  result r = analyze("map m: int[int];\n"
                      "probe p:e { m[comm()] := 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -306,7 +306,7 @@ void test_map_key_type(test_suite_t *suite) {
 }
 
 void test_map_value_type(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\n"
+  result r = analyze("map m: int[int];\n"
                      "probe p:e { m[pid()] := comm(); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -315,7 +315,7 @@ void test_map_value_type(test_suite_t *suite) {
 }
 
 void test_map_shared_between_probes(test_suite_t *suite) {
-  result r = analyze("map enter : hash<int, str>;\n"
+  result r = analyze("map enter: str[int];\n"
                      "probe p:e { enter[pid()] := comm(); }\n"
                      "probe q:f { out(\"%s\", enter[pid()]); }");
 
@@ -324,7 +324,7 @@ void test_map_shared_between_probes(test_suite_t *suite) {
 }
 
 void test_map_count_method(test_suite_t *suite) {
-  result r = analyze("map m : hash<str, int>;\n"
+  result r = analyze("map m: int[str];\n"
                      "probe p:e { m[comm()].count(); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
@@ -332,7 +332,7 @@ void test_map_count_method(test_suite_t *suite) {
 }
 
 void test_map_count_needs_int_value(test_suite_t *suite) {
-  result r = analyze("map m : hash<str, str>;\n"
+  result r = analyze("map m: str[str];\n"
                      "probe p:e { m[comm()].count(); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -341,7 +341,7 @@ void test_map_count_needs_int_value(test_suite_t *suite) {
 }
 
 void test_map_unknown_method(test_suite_t *suite) {
-  result r = analyze("map m : hash<str, int>;\n"
+  result r = analyze("map m: int[str];\n"
                      "probe p:e { m[comm()].nope(); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -350,8 +350,8 @@ void test_map_unknown_method(test_suite_t *suite) {
 }
 
 void test_map_duplicate_declaration(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\n"
-                     "map m : hash<int, int>;\n"
+  result r = analyze("map m: int[int];\n"
+                     "map m: int[int];\n"
                      "probe p:e { m[pid()] := 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -360,7 +360,7 @@ void test_map_duplicate_declaration(test_suite_t *suite) {
 }
 
 void test_map_shadowed_by_variable(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\n"
+  result r = analyze("map m: int[int];\n"
                      "probe p:e { m := 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -369,7 +369,7 @@ void test_map_shadowed_by_variable(test_suite_t *suite) {
 }
 
 void test_map_bare_name_rejected(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\n"
+  result r = analyze("map m: int[int];\n"
                      "probe p:e { out(\"%d\", m); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
@@ -378,7 +378,7 @@ void test_map_bare_name_rejected(test_suite_t *suite) {
 }
 
 void test_map_unknown_type(test_suite_t *suite) {
-  result r = analyze("map m : hash<foo, int>;\nprobe p:e { }");
+  result r = analyze("map m: int[foo];\nprobe p:e { }");
 
   ASSERT_TRUE(r.ctx->error_count >= 1);
   ASSERT_TRUE(strstr(first_message(r), "unknown type 'foo'") != NULL);
@@ -386,7 +386,7 @@ void test_map_unknown_type(test_suite_t *suite) {
 }
 
 void test_map_unused_warning(test_suite_t *suite) {
-  result r = analyze("map m : hash<int, int>;\nprobe p:e { a := 1; }");
+  result r = analyze("map m: int[int];\nprobe p:e { a := 1; }");
 
   ASSERT_EQ(0, r.ctx->error_count);
   ASSERT_EQ(1, r.ctx->diag_count);

@@ -62,8 +62,8 @@ void test_probe_category_is_verbatim(test_suite_t *suite) {
 }
 
 void test_map_declaration(test_suite_t *suite) {
-  node_t *head = parse_source("map enter : hash<int, str>;"
-                              "map curfreq : array<int, int>;"
+  node_t *head = parse_source("map enter: str[int];"
+                              "map curfreq: int[int] @array;"
                               "probe p:e { enter[pid()] := args->filename; }");
   node_t *node = head;
 
@@ -82,7 +82,7 @@ void test_map_declaration(test_suite_t *suite) {
   ASSERT_STR_EQ("array", node->map_decl.kind);
   ASSERT_STR_EQ("int", node->map_decl.value_type);
   ASSERT_EQ(1, node->map_decl.pos.line);
-  ASSERT_EQ(28, node->map_decl.pos.column);
+  ASSERT_EQ(21, node->map_decl.pos.column);
 
   node = node->next;
   ASSERT_EQ(NODE_PROBE, node->type);
@@ -117,29 +117,36 @@ void test_map_declaration_errors(test_suite_t *suite) {
   parser_t *parser;
   node_t *node;
 
-  lexer = lexer_init("map enter hash<int, str>;");
+  lexer = lexer_init("map enter str[int];");
   parser = parser_init(lexer);
   node = parse_program(parser);
   ASSERT_NULL(node);
   ASSERT_TRUE(strstr(parser_error(parser), "Colon") != NULL);
   parser_destroy(parser);
 
-  lexer = lexer_init("map enter : hash<int str>;");
+  lexer = lexer_init("map enter: str int];");
   parser = parser_init(lexer);
   node = parse_program(parser);
   ASSERT_NULL(node);
-  ASSERT_TRUE(strstr(parser_error(parser), "Comma") != NULL);
+  ASSERT_TRUE(strstr(parser_error(parser), "Left Bracket") != NULL);
   parser_destroy(parser);
 
-  lexer = lexer_init("map enter : hash<int, str>");
+  lexer = lexer_init("map enter: str[int]");
   parser = parser_init(lexer);
   node = parse_program(parser);
   ASSERT_NULL(node);
   ASSERT_TRUE(strstr(parser_error(parser), "Semicolon") != NULL);
   parser_destroy(parser);
 
+  lexer = lexer_init("map enter: str[int] @;");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_TRUE(strstr(parser_error(parser), "Ident") != NULL);
+  parser_destroy(parser);
+
   /* A declaration is a top-level item, not a statement. */
-  lexer = lexer_init("probe p:e { map enter : hash<int, str>; }");
+  lexer = lexer_init("probe p:e { map enter: str[int]; }");
   parser = parser_init(lexer);
   node = parse_program(parser);
   ASSERT_NULL(node);

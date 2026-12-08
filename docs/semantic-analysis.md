@@ -162,9 +162,9 @@ map 必须在顶层显式声明，声明位于所有 probe 之外，脚本内全
 声明语法（需要 parser 扩展，见“对前端的要求”）：
 
 ```
-map enter : hash<int, str>;
-map curfreq : hash<int, int>;
-map lat : array<int, int>;      // 预留，首版可只支持 hash
+map enter: str[int];        // hash：key 为 int，value 为 str
+map curfreq: int[int];
+map lat: int[int] @array;   // 数组映射，key 必须是 int
 ```
 
 规则：
@@ -187,8 +187,8 @@ map lat : array<int, int>;      // 预留，首版可只支持 hash
 - `BEGIN`/`END` 中 dump 的 map 必须已声明。
 
 迁移影响：`examples/` 中依赖隐式声明的脚本需要补声明，例如
-`open_exit.bs` 顶部加 `map enter : hash<int, str>;`，
-`cpu.bs` 加 `map curfreq : hash<int, int>;`。
+`open_exit.bs` 顶部加 `map enter: str[int];`，
+`cpu.bs` 加 `map curfreq: int[int];`（示例已完成迁移）。
 
 ### 8. 语句位置与上下文合法性
 
@@ -233,7 +233,7 @@ map lat : array<int, int>;      // 预留，首版可只支持 hash
 
 两项决策都需要 parser/AST 配合，语义分析开始前应完成：
 
-1. **map 声明语法**：新增顶层项 `map IDENT : KIND < type , type > ;`，
+1. **map 声明语法**：顶层项 `map IDENT : IDENT [ IDENT ] ("@" IDENT)? ;`，
    新增 `NODE_MAP_DECL` 节点承载名字、map 类别、key/value 类型名。
    类型名首版只需 `int` 与 `str`，`str` 可带可选尺寸。
 2. **类型名到类型的映射**：由语义分析完成，parser 只保留标识符原文，

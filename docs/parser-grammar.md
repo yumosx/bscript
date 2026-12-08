@@ -11,7 +11,7 @@ program     := item+
 item        := "probe" IDENT ":" IDENT block
              | "kprobe" IDENT block
              | ("BEGIN" | "END") block
-             | "map" IDENT ":" IDENT "<" IDENT "," IDENT ">" ";"
+             | "map" IDENT ":" IDENT "[" IDENT "]" ("@" IDENT)? ";"
 block       := "{" statement* "}"
 statement   := "if" "(" expression ")" block ("else" (block | statement))?
              | "unroll" INT block
@@ -50,13 +50,17 @@ arguments   := (expression ("," expression)*)?
 map 必须在顶层显式声明，首次赋值不再隐式创建：
 
 ```c
-map enter : hash<int, str>;
-map curfreq : hash<int, int>;
+map enter: str[int];        // hash：key 为 int，value 为 str
+map hits: int[str];         // hash：key 为 str，value 为 int
+map lat: int[int] @array;   // array：key 必须是 int
 ```
 
-- 声明生成 `NODE_MAP_DECL`，`name` 为 map 名，`map_decl.kind` 为类别名，
-  `map_decl.key_type` 与 `map_decl.value_type` 保留类型名原文，
-  `map_decl.pos` 记录 `map` 关键字的位置。
+- 读法与索引一致：`enter[pid()]` 取出的是 value，因此声明写成
+  `enter: value类型[key类型]`，value 在前，key 在方括号里。
+- 默认类别是 `hash`，`@array` 后缀改为数组映射；`@hash` 可显式写出。
+- 声明生成 `NODE_MAP_DECL`，`name` 为 map 名，`map_decl.kind` 为类别名
+  （省略时为 `hash`），`map_decl.key_type` 与 `map_decl.value_type` 保留
+  类型名原文，`map_decl.pos` 记录 `map` 关键字的位置。
 - 解析器不校验类别名与类型名是否受支持，这属于语义分析。
 - `map` 不是保留字：只有顶层出现 `map IDENT` 序列时才按声明解析，
   因此 `map := 1;` 和 `map[1] = 2;` 仍是合法语句。

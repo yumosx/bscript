@@ -673,13 +673,33 @@ static node_t *parse_block(parser_t *parser) {
 /* Program items */
 
 /*
- * `map enter : hash<int, str>;` declares a global map. `map` is recognised by
- * context, not as a keyword, so a variable named `map` keeps working.
+ * `map enter: str[int];` declares a global map: value type first, key type in
+ * brackets, mirroring how `enter[pid()]` yields a value. Hash is the default
+ * kind; an optional `@array` suffix selects an array map.
+ *
+ * `map` is recognised by context, not as a keyword, so a variable named `map`
+ * keeps working.
  */
 static bool at_map_declaration(const parser_t *parser) {
   return at(parser, TOKEN_IDENT) &&
          strcmp(token_literal(current(parser)), "map") == 0 &&
          next_type(parser) == TOKEN_IDENT;
+}
+
+/* Optional `@array` / `@hash` suffix; the default kind is hash. */
+static char *parse_map_kind(parser_t *parser) {
+  char *kind;
+
+  if (!at(parser, TOKEN_AT))
+    return string_duplicate("hash");
+
+  shift(parser); /* '@' */
+
+  kind = take_literal(parser, TOKEN_IDENT);
+  if (!kind)
+    return NULL;
+
+  return kind;
 }
 
 static node_t *parse_map_declaration(parser_t *parser) {
@@ -695,25 +715,25 @@ static node_t *parse_map_declaration(parser_t *parser) {
   if (!expect_token(parser, TOKEN_COLON))
     goto error;
 
-  kind = take_literal(parser, TOKEN_IDENT);
-  if (!kind)
+  value = take_literal(parser, TOKEN_IDENT);
+  if (!value)
     goto error;
 
-  if (!expect_token(parser, TOKEN_LT))
+  if (!expect_token(parser, TOKEN_LEFT_BRACKET))
     goto error;
 
   key = take_literal(parser, TOKEN_IDENT);
   if (!key)
     goto error;
 
-  if (!expect_token(parser, TOKEN_COMMA))
+  if (!expect_token(parser, TOKEN_RIGHT_BRACKET))
     goto error;
 
-  value = take_literal(parser, TOKEN_IDENT);
-  if (!value)
+  kind = parse_map_kind(parser);
+  if (!kind)
     goto error;
 
-  if (!expect_token(parser, TOKEN_GT) || !expect_token(parser, TOKEN_SEMICOLON))
+  if (!expect_token(parser, TOKEN_SEMICOLON))
     goto error;
 
   return node_map_decl_new(name, kind, key, value, pos);

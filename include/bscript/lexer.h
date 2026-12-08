@@ -39,6 +39,7 @@
   TYPE(TOKEN_LT, "Lt")                                                         \
   TYPE(TOKEN_LE, "Le")                                                         \
   TYPE(TOKEN_HASH, "Hash")                                                     \
+  TYPE(TOKEN_AT, "At")                                                         \
   TYPE(TOKEN_ACCESS, "Access")                                                 \
   TYPE(TOKEN_DOT, "Dot")                                                       \
   TYPE(TOKEN_EOF, "End of File")

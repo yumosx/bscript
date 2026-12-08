@@ -453,8 +453,9 @@ void test_illegal_tokens(test_suite_t *suite) {
   lexer_t *lexer = lexer_init("@");
   token_t *token = lexer_next_token(lexer);
 
-  ASSERT_EQ(TOKEN_ILLEGAL, token->type);
-  ASSERT_NULL(token->literal);
+  /* '@' introduces a map kind suffix such as `@array`. */
+  ASSERT_EQ(TOKEN_AT, token->type);
+  ASSERT_STR_EQ("@", token->literal);
 
   token_destroy(token);
   lexer_destroy(lexer);

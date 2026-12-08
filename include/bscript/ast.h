@@ -121,7 +121,7 @@ typedef struct dec_t {
 } dec_t;
 
 /*
- * A top-level map declaration: `map enter : hash<int, str>;`.
+ * A top-level map declaration: `map enter: str[int];` or `... @array;`.
  * The parser keeps the type names verbatim; semantic analysis resolves them.
  */
 typedef struct map_decl_t {

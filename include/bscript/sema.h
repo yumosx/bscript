@@ -36,7 +36,7 @@ typedef struct sema_type {
   char *pointee; /* SEMA_TYPE_PTR: BTF struct name, owned */
 } sema_type;
 
-/* Maps are declared at top level with `map name : hash<int, str>;`. */
+/* Maps are declared at top level with `map name: value[key];`. */
 typedef enum sema_map_kind {
   SEMA_MAP_HASH,
   SEMA_MAP_ARRAY,

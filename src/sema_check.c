@@ -397,8 +397,7 @@ static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
 
   if (!map) {
     error(a, ref->pos,
-          "map '%s' is not declared; add \"map %s : hash<int, "
-          "int>;\" at top level",
+          "map '%s' is not declared; add \"map %s: int[int];\" at top level",
           ref->name, ref->name);
     return record(a, ref, sema_type_error);
   }

@@ -1,3 +1,5 @@
+map hits: int[str];
+
 probe net:net_dev_start_xmit{
-    map[comm()].count();
+    hits[comm()].count();
 } 
