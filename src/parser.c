@@ -1,431 +1,707 @@
 #include "parser.h"
 
-#include <assert.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "lexer.h"
-#include "log.h"
 #include "memory.h"
 #include "text.h"
-#include "vector.h"
 
-static bool current(parser_t *parser, token_type type) {
-  return parser->this_tok->type == type;
+#define PARSER_LOOKAHEAD 2
+#define PARSER_ERROR_SIZE 256
+
+/* Infix binding powers; a higher value binds tighter. */
+typedef enum precedence_t {
+  PREC_LOWEST = 0,
+  PREC_EQUAL,   /* == */
+  PREC_COMPARE, /* < <= > >= */
+  PREC_SUM,     /* + - */
+  PREC_PRODUCT, /* * / */
+  PREC_ACCESS,  /* -> */
+} precedence_t;
+
+struct parser_t {
+  lexer_t *lexer;
+  token_t *tokens[PARSER_LOOKAHEAD]; /* tokens[0] is the cursor */
+  size_t position;                   /* number of consumed tokens */
+  char error[PARSER_ERROR_SIZE];
+};
+
+static node_t *parse_block(parser_t *parser);
+static node_t *parse_expression(parser_t *parser, precedence_t min_precedence);
+static node_t *parse_statement(parser_t *parser);
+
+/* Token cursor */
+
+static token_t *peek(const parser_t *parser, size_t distance) {
+  return parser->tokens[distance];
 }
 
-static bool expect(parser_t *parser, token_type type) {
-  return parser->next_tok->type == type;
+static token_t *current(const parser_t *parser) {
+  return peek(parser, 0);
 }
 
-static void advance(parser_t *parser) {
-  if (parser->this_tok != NULL)
-    token_destroy(parser->this_tok);
-
-  parser->this_tok = parser->next_tok;
-  parser->next_tok = lexer_next_token(parser->lexer);
+static token_type current_type(const parser_t *parser) {
+  return current(parser)->type;
 }
 
-static void bad_token(parser_t *parser, token_type type, bool is_next) {
-  const char *actual =
-      is_next ? parser->next_tok->literal : parser->this_tok->literal;
-
-  fatal("expected %s token, got '%s'\n", token_to_str(type), actual);
+static token_type next_type(const parser_t *parser) {
+  return peek(parser, 1)->type;
 }
 
-parser_t *parser_init(lexer_t *lexer) {
-  parser_t *parser = xmalloc(sizeof(*parser));
-
-  parser->lexer = lexer;
-  parser->this_tok = NULL;
-  parser->next_tok = NULL;
-
-  advance(parser);
-  advance(parser);
-
-  return parser;
+static bool at(const parser_t *parser, token_type type) {
+  return current_type(parser) == type;
 }
 
-bool expect_next_token(parser_t *parser, token_type type) {
-  if (expect(parser, type)) {
-    advance(parser);
-    return true;
+static void shift(parser_t *parser) {
+  size_t i;
+
+  token_destroy(parser->tokens[0]);
+
+  for (i = 1; i < PARSER_LOOKAHEAD; i++)
+    parser->tokens[i - 1] = parser->tokens[i];
+
+  parser->tokens[PARSER_LOOKAHEAD - 1] = lexer_next_token(parser->lexer);
+  parser->position++;
+}
+
+static bool match(parser_t *parser, token_type type) {
+  if (!at(parser, type))
+    return false;
+
+  shift(parser);
+  return true;
+}
+
+/* Errors */
+
+static bool failed(const parser_t *parser) {
+  return parser->error[0] != '\0';
+}
+
+static void set_error(parser_t *parser, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void set_error(parser_t *parser, const char *format, ...) {
+  va_list arguments;
+
+  if (failed(parser))
+    return;
+
+  va_start(arguments, format);
+  vsnprintf(parser->error, sizeof(parser->error), format, arguments);
+  va_end(arguments);
+}
+
+static const char *token_literal(const token_t *token) {
+  return token->literal ? token->literal : "";
+}
+
+/*
+ * Reports the cursor token as unexpected. The token position lets a caller map
+ * the message back to the source until the lexer tracks line numbers.
+ */
+static void set_unexpected(parser_t *parser, const char *expected) {
+  const char *literal = token_literal(current(parser));
+
+  if (*literal)
+    set_error(parser, "expected %s, got %s '%s' (token %zu)", expected,
+              token_to_str(current_type(parser)), literal, parser->position);
+  else
+    set_error(parser, "expected %s, got %s (token %zu)", expected,
+              token_to_str(current_type(parser)), parser->position);
+}
+
+static node_t *unexpected(parser_t *parser, token_type expected) {
+  set_unexpected(parser, token_to_str(expected));
+  return NULL;
+}
+
+static node_t *expected_expression(parser_t *parser) {
+  set_unexpected(parser, "an expression");
+  return NULL;
+}
+
+/* Consumes `type` or records the expectation as the parse error. */
+static bool expect_token(parser_t *parser, token_type type) {
+  if (!at(parser, type)) {
+    unexpected(parser, type);
+    return false;
   }
 
-  return false;
+  shift(parser);
+  return true;
 }
 
-static seq_t get_token_seq(token_type type) {
+/* Consumes `type` and returns a copy of its literal, or NULL on error. */
+static char *take_literal(parser_t *parser, token_type type) {
+  char *literal;
+
+  if (!at(parser, type)) {
+    unexpected(parser, type);
+    return NULL;
+  }
+
+  literal = string_duplicate(token_literal(current(parser)));
+  shift(parser);
+
+  return literal;
+}
+
+/* Operators */
+
+static precedence_t infix_precedence(token_type type) {
   switch (type) {
   case TOKEN_EQ:
-    return EQUALS;
-
-  case TOKEN_SUB:
-    return SUM;
-
-  case TOKEN_PLUS:
-    return SUM;
-
-  case TOKEN_STAR:
-    return PRODUCT;
-
-  case TOKEN_SLASH:
-    return PRODUCT;
-
-  case TOKEN_LEFT_PAREN:
-    return CALL;
-
-  case TOKEN_LEFT_BRACKET:
-    return INDEX;
-
-  case TOKEN_ASSIGN:
-    return ASSIGN;
-
-  case TOKEN_DECLARE:
-    return DEC;
-
-  case TOKEN_PIPE:
-    return PIPE;
-
-  case TOKEN_LE:
+    return PREC_EQUAL;
   case TOKEN_LT:
-  case TOKEN_GE:
+  case TOKEN_LE:
   case TOKEN_GT:
-    return LESSGREATERA;
-
+  case TOKEN_GE:
+    return PREC_COMPARE;
+  case TOKEN_PLUS:
+  case TOKEN_SUB:
+    return PREC_SUM;
+  case TOKEN_STAR:
+  case TOKEN_SLASH:
+    return PREC_PRODUCT;
   case TOKEN_ACCESS:
-    return SUM;
+    return PREC_ACCESS;
   default:
-    return LOWEST;
+    return PREC_LOWEST;
   }
 }
 
-static int get_op(token_type type) {
+static int infix_opcode(token_type type) {
   switch (type) {
-  case TOKEN_ASSIGN:
-    return OP_MOV;
-
-  case TOKEN_STAR:
-    return OP_MUL;
-
-  case TOKEN_PLUS:
-    return OP_ADD;
-
-  case TOKEN_SUB:
-    return OP_SUB;
-
-  case TOKEN_SLASH:
-    return OP_DIV;
-
-  case TOKEN_PIPE:
-    return OP_PIPE;
-
-  case TOKEN_GE:
-    return OP_GE;
-
-  case TOKEN_GT:
-    return OP_GT;
-
-  case TOKEN_LT:
-    return OP_LT;
-
-  case TOKEN_LE:
-    return OP_LE;
-
   case TOKEN_EQ:
     return OP_EQ;
-
+  case TOKEN_LT:
+    return OP_LT;
+  case TOKEN_LE:
+    return OP_LE;
+  case TOKEN_GT:
+    return OP_GT;
+  case TOKEN_GE:
+    return OP_GE;
+  case TOKEN_PLUS:
+    return OP_ADD;
+  case TOKEN_SUB:
+    return OP_SUB;
+  case TOKEN_STAR:
+    return OP_MUL;
+  case TOKEN_SLASH:
+    return OP_DIV;
   case TOKEN_ACCESS:
     return OP_ACCESS;
-
   default:
     return OP_ILLEGAL;
   }
 }
 
-static node_t *parse_integer(char *name) {
-  size_t integer = 0;
-  char *s = name;
+/* Lists */
 
-  while (*s != '\0') {
-    integer = (integer * 10) + (*s++ - '0');
+static void append_node(node_t **head, node_t **tail, node_t *node) {
+  node->next = NULL;
+
+  if (*tail)
+    (*tail)->next = node;
+  else
+    *head = node;
+
+  *tail = node;
+}
+
+static bool is_lvalue(const node_t *node) {
+  return node->type == NODE_VAR || node->type == NODE_MAP;
+}
+
+static size_t parse_integer(const char *literal) {
+  size_t value = 0;
+
+  while (*literal >= '0' && *literal <= '9')
+    value = value * 10 + (size_t)(*literal++ - '0');
+
+  return value;
+}
+
+/*
+ * Parses a delimited argument list. The opening token is at the cursor. An
+ * empty list is not an error: it produces no nodes and returns NULL together
+ * with an empty error state.
+ */
+static node_t *parse_arguments(parser_t *parser, token_type closing) {
+  node_t *head = NULL, *tail = NULL, *argument;
+
+  shift(parser); /* opening token */
+
+  if (at(parser, closing)) {
+    shift(parser);
+    return NULL;
   }
 
-  return node_int_new(integer);
-}
+  for (;;) {
+    argument = parse_expression(parser, PREC_LOWEST);
+    if (!argument)
+      break;
 
-static node_t *parse_dec(parser_t *parser, node_t *var) {
-  node_t *expr;
-  int seq;
+    append_node(&head, &tail, argument);
 
-  seq = get_token_seq(parser->this_tok->type);
-
-  if (expect_next_token(parser, TOKEN_LEFT_PAREN)) {
-    advance(parser);
-    char *name = string_duplicate(parser->this_tok->literal);
-
-    advance(parser);
-    advance(parser);
-    advance(parser);
-
-    char *arg_name = string_duplicate(parser->this_tok->literal);
-    expr = node_cast_new(name, arg_name);
-  } else {
-    advance(parser);
-    expr = parse_expr(parser, seq);
+    if (!match(parser, TOKEN_COMMA))
+      break;
   }
 
-  return node_dec_new(var, expr);
-}
-
-node_t *parse_assign(parser_t *parser, node_t *left) {
-  node_t *right;
-  int seq;
-
-  seq = get_token_seq(parser->this_tok->type);
-  advance(parser);
-
-  right = parse_expr(parser, seq);
-
-  return node_assign_new(left, right);
-}
-
-node_t *parse_infix_expr(parser_t *parser, node_t *left) {
-  node_t *right;
-  seq_t seq;
-  int opcode;
-
-  opcode = get_op(parser->this_tok->type);
-  seq = get_token_seq(parser->this_tok->type);
-  advance(parser);
-
-  right = parse_expr(parser, seq);
-
-  return node_expr_new(opcode, left, right);
-}
-
-node_t *parse_call_args(parser_t *parser) {
-  node_t *n, *head;
-
-  advance(parser);
-
-  n = parse_expr(parser, LOWEST);
-  head = n;
-
-  while (expect(parser, TOKEN_COMMA)) {
-    advance(parser);
-    advance(parser);
-    n->next = parse_expr(parser, LOWEST);
-    n = n->next;
+  if (failed(parser)) {
+    free_node_list(head);
+    return NULL;
   }
 
-  if (!expect_next_token(parser, TOKEN_RIGHT_PAREN)) {
-    fatal("expected a right parenthesis\n");
+  if (!expect_token(parser, closing)) {
+    free_node_list(head);
     return NULL;
   }
 
   return head;
 }
 
-node_t *parse_call_expr(parser_t *parser, node_t *left) {
-  left->type = NODE_CALL;
+/*
+ * Gives the name of a callee or map target to its parent node. The name is
+ * moved out of the temporary node so ownership stays with one node only.
+ */
+static char *take_name(parser_t *parser, node_t *node, const char *expected) {
+  char *name;
 
-  if (expect(parser, TOKEN_RIGHT_PAREN)) {
-    advance(parser);
-    return left;
-  }
-
-  left->call.args = parse_call_args(parser);
-  return left;
-}
-
-node_t *parse_map_args(parser_t *p) {
-  node_t *n, *head;
-
-  n = parse_expr(p, LOWEST);
-  head = n;
-
-  while (expect(p, TOKEN_COMMA)) {
-    advance(p);
-    advance(p);
-    n->next = parse_expr(p, LOWEST);
-    n = n->next;
-  }
-
-  if (!expect_next_token(p, TOKEN_RIGHT_BRACKET)) {
+  if (node->type != NODE_VAR) {
+    set_error(parser, "expected %s, got a %s expression (token %zu)", expected,
+              node->type == NODE_MAP ? "map" : "non-name", parser->position);
+    free_node(node);
     return NULL;
   }
 
-  return head;
+  name = node->name;
+  node->name = NULL;
+  free_node(node);
+
+  return name;
 }
 
-node_t *parse_map_expr(parser_t *p, node_t *left) {
-  left->type = NODE_MAP;
-  advance(p);
-  left->map.args = parse_map_args(p);
+static node_t *finish_call(parser_t *parser, node_t *callee) {
+  char *name = take_name(parser, callee, "a function name");
+  node_t *arguments;
+
+  if (!name)
+    return NULL;
+
+  arguments = parse_arguments(parser, TOKEN_RIGHT_PAREN);
+  if (!arguments && failed(parser)) {
+    free(name);
+    return NULL;
+  }
+
+  return node_call_new(name, arguments);
+}
+
+static node_t *finish_map(parser_t *parser, node_t *target) {
+  char *name = take_name(parser, target, "a map name");
+  node_t *keys;
+
+  if (!name)
+    return NULL;
+
+  keys = parse_arguments(parser, TOKEN_RIGHT_BRACKET);
+  if (!keys) {
+    if (failed(parser)) {
+      free(name);
+      return NULL;
+    }
+
+    set_error(parser, "a map index requires at least one key (token %zu)",
+              parser->position);
+    free(name);
+    return NULL;
+  }
+
+  return node_map_new(name, keys);
+}
+
+/*
+ * `map[key].count()` is a map method call: the node is an NODE_EXPR with
+ * OP_METHOD, `expr.left` being the map and `expr.right` the method call. The
+ * receiver must already be a map, so a method name can never be attached to a
+ * scalar expression by accident.
+ */
+static node_t *finish_map_method(parser_t *parser, node_t *target) {
+  char *name;
+  node_t *arguments;
+
+  if (target->type != NODE_MAP) {
+    set_error(parser,
+              "a map method call needs a map to the left of '.', for example "
+              "map[key].count() (token %zu)",
+              parser->position);
+    free_node(target);
+    return NULL;
+  }
+
+  shift(parser); /* '.' */
+
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name) {
+    free_node(target);
+    return NULL;
+  }
+
+  /* parse_arguments() consumes the opening token itself. */
+  if (!at(parser, TOKEN_LEFT_PAREN)) {
+    unexpected(parser, TOKEN_LEFT_PAREN);
+    free(name);
+    free_node(target);
+    return NULL;
+  }
+
+  arguments = parse_arguments(parser, TOKEN_RIGHT_PAREN);
+  if (!arguments && failed(parser)) {
+    free(name);
+    free_node(target);
+    return NULL;
+  }
+
+  return node_expr_new(OP_METHOD, target, node_call_new(name, arguments));
+}
+
+/* Expressions */
+
+static node_t *parse_primary(parser_t *parser) {
+  node_t *primary;
+
+  switch (current_type(parser)) {
+  case TOKEN_INT:
+    primary = node_int_new(parse_integer(token_literal(current(parser))));
+    break;
+  case TOKEN_IDENT:
+    primary = node_var_new(string_duplicate(token_literal(current(parser))));
+    break;
+  case TOKEN_STRING:
+    primary = node_str_new(string_duplicate(token_literal(current(parser))));
+    break;
+  default:
+    return expected_expression(parser);
+  }
+
+  shift(parser);
+  return primary;
+}
+
+static node_t *parse_expression(parser_t *parser, precedence_t min_precedence) {
+  node_t *left = parse_primary(parser);
+
+  if (!left)
+    return NULL;
+
+  for (;;) {
+    if (at(parser, TOKEN_LEFT_PAREN)) {
+      left = finish_call(parser, left);
+    } else if (at(parser, TOKEN_LEFT_BRACKET)) {
+      left = finish_map(parser, left);
+    } else if (at(parser, TOKEN_DOT)) {
+      left = finish_map_method(parser, left);
+    } else {
+      break;
+    }
+
+    if (!left)
+      return NULL;
+  }
+
+  for (;;) {
+    precedence_t precedence = infix_precedence(current_type(parser));
+    node_t *right;
+    int opcode;
+
+    if (precedence <= min_precedence)
+      break;
+
+    opcode = infix_opcode(current_type(parser));
+    shift(parser);
+
+    right = parse_expression(parser, precedence);
+    if (!right) {
+      free_node(left);
+      return NULL;
+    }
+
+    left = node_expr_new(opcode, left, right);
+  }
+
   return left;
 }
 
-node_t *parse_unroll_stmts(parser_t *p) {
-  char *str;
+/*
+ * A cast is only valid as a declaration value, so it is parsed here instead of
+ * inside a general expression: `handle := (sk_buff*) arg0;`.
+ */
+static node_t *parse_initializer(parser_t *parser) {
+  char *type, *value;
+
+  if (!at(parser, TOKEN_LEFT_PAREN) || next_type(parser) != TOKEN_IDENT)
+    return parse_expression(parser, PREC_LOWEST);
+
+  shift(parser); /* '(' */
+
+  type = take_literal(parser, TOKEN_IDENT);
+  if (!type)
+    return NULL;
+
+  if (!expect_token(parser, TOKEN_STAR) ||
+      !expect_token(parser, TOKEN_RIGHT_PAREN)) {
+    free(type);
+    return NULL;
+  }
+
+  value = take_literal(parser, TOKEN_IDENT);
+  if (!value) {
+    free(type);
+    return NULL;
+  }
+
+  return node_cast_new(type, value);
+}
+
+/* Statements */
+
+static node_t *parse_declaration(parser_t *parser, node_t *target) {
+  node_t *value;
+
+  if (!is_lvalue(target)) {
+    set_error(parser,
+              "expected a variable or map name to the left of ':=' "
+              "(token %zu)",
+              parser->position);
+    free_node(target);
+    return NULL;
+  }
+
+  value = parse_initializer(parser);
+  if (!value) {
+    free_node(target);
+    return NULL;
+  }
+
+  if (!expect_token(parser, TOKEN_SEMICOLON)) {
+    free_node(target);
+    free_node(value);
+    return NULL;
+  }
+
+  return node_dec_new(target, value);
+}
+
+static node_t *parse_assignment(parser_t *parser, node_t *target) {
+  node_t *value;
+
+  if (!is_lvalue(target)) {
+    set_error(parser,
+              "expected a variable or map name to the left of '=' "
+              "(token %zu)",
+              parser->position);
+    free_node(target);
+    return NULL;
+  }
+
+  value = parse_expression(parser, PREC_LOWEST);
+  if (!value) {
+    free_node(target);
+    return NULL;
+  }
+
+  if (!expect_token(parser, TOKEN_SEMICOLON)) {
+    free_node(target);
+    free_node(value);
+    return NULL;
+  }
+
+  return node_assign_new(target, value);
+}
+
+static node_t *parse_simple_statement(parser_t *parser) {
+  node_t *target = parse_expression(parser, PREC_LOWEST);
+
+  if (!target)
+    return NULL;
+
+  if (match(parser, TOKEN_DECLARE))
+    return parse_declaration(parser, target);
+
+  if (match(parser, TOKEN_ASSIGN))
+    return parse_assignment(parser, target);
+
+  if (!expect_token(parser, TOKEN_SEMICOLON)) {
+    free_node(target);
+    return NULL;
+  }
+
+  return target;
+}
+
+static node_t *parse_if_statement(parser_t *parser) {
+  node_t *condition, *then_stmts, *else_stmts = NULL;
+
+  shift(parser); /* 'if' */
+
+  if (!expect_token(parser, TOKEN_LEFT_PAREN))
+    return NULL;
+
+  condition = parse_expression(parser, PREC_LOWEST);
+  if (!condition)
+    return NULL;
+
+  if (!expect_token(parser, TOKEN_RIGHT_PAREN)) {
+    free_node(condition);
+    return NULL;
+  }
+
+  then_stmts = parse_block(parser);
+  if (!then_stmts && failed(parser)) {
+    free_node(condition);
+    return NULL;
+  }
+
+  if (match(parser, TOKEN_ELSE)) {
+    else_stmts =
+        at(parser, TOKEN_IF) ? parse_if_statement(parser) : parse_block(parser);
+
+    if (!else_stmts && failed(parser)) {
+      free_node(condition);
+      free_node_list(then_stmts);
+      return NULL;
+    }
+  }
+
+  return node_if_new(condition, then_stmts, else_stmts);
+}
+
+static node_t *parse_unroll_statement(parser_t *parser) {
+  size_t count;
   node_t *stmts;
-  size_t count = 0;
 
-  if (!expect_next_token(p, TOKEN_LEFT_PAREN)) {
+  shift(parser); /* 'unroll' */
+
+  if (!at(parser, TOKEN_INT))
+    return unexpected(parser, TOKEN_INT);
+
+  count = parse_integer(token_literal(current(parser)));
+  shift(parser);
+
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser))
     return NULL;
-  }
 
-  str = p->next_tok->literal;
-
-  while (*str != '\0') {
-    count = (count * 10) + (*str++ - '0');
-  }
-  advance(p);
-
-  if (!expect_next_token(p, TOKEN_RIGHT_PAREN)) {
-    return NULL;
-  }
-  advance(p);
-
-  stmts = parse_block_stmts(p);
   return node_unroll_new(count, stmts);
 }
 
-node_t *parse_if_stmts(parser_t *p) {
-  node_t *cond, *stmts;
-
-  if (!expect_next_token(p, TOKEN_LEFT_PAREN)) {
-    return NULL;
-  }
-
-  advance(p);
-  cond = parse_expr(p, LOWEST);
-  advance(p);
-  advance(p);
-
-  stmts = parse_block_stmts(p);
-
-  return node_if_new(cond, stmts, NULL);
-}
-
-node_t *parse_expr(parser_t *p, seq_t s) {
-  node_t *left;
-
-  switch (p->this_tok->type) {
-  case TOKEN_INT:
-    left = parse_integer(p->this_tok->literal);
-    break;
-  case TOKEN_IDENT:
-    left = node_var_new(string_duplicate(p->this_tok->literal));
-    break;
-  case TOKEN_STRING:
-    left = node_str_new(string_duplicate(p->this_tok->literal));
-    break;
-  case TOKEN_UNROLL:
-    left = parse_unroll_stmts(p);
-    break;
+static node_t *parse_statement(parser_t *parser) {
+  switch (current_type(parser)) {
   case TOKEN_IF:
-    left = parse_if_stmts(p);
-    break;
+    return parse_if_statement(parser);
+  case TOKEN_UNROLL:
+    return parse_unroll_statement(parser);
   default:
-    return NULL;
+    return parse_simple_statement(parser);
   }
-
-  while (!expect(p, TOKEN_SEMICOLON) && s < get_token_seq(p->next_tok->type)) {
-    switch (p->next_tok->type) {
-    case TOKEN_SLASH:
-    case TOKEN_EQ:
-    case TOKEN_ACCESS:
-    case TOKEN_GE:
-    case TOKEN_GT:
-    case TOKEN_LE:
-    case TOKEN_LT:
-    case TOKEN_SUB:
-    case TOKEN_PIPE:
-    case TOKEN_STAR:
-    case TOKEN_PLUS:
-      advance(p);
-      left = parse_infix_expr(p, left);
-      break;
-    case TOKEN_LEFT_PAREN:
-      advance(p);
-      left = parse_call_expr(p, left);
-      break;
-    case TOKEN_LEFT_BRACKET:
-      advance(p);
-      left = parse_map_expr(p, left);
-      break;
-    case TOKEN_DECLARE:
-      advance(p);
-      left = parse_dec(p, left);
-      break;
-    case TOKEN_ASSIGN:
-      advance(p);
-      left = parse_assign(p, left);
-      break;
-    default:
-      break;
-    }
-  }
-
-  return left;
 }
 
-node_t *parse_block_stmts(parser_t *p) {
-  node_t *n, *head;
+static node_t *parse_statement_list(parser_t *parser) {
+  node_t *head = NULL, *tail = NULL, *statement;
 
-  advance(p);
-
-  if (current(p, TOKEN_RIGHT_BRACE)) {
-    advance(p);
-    return NULL;
-  }
-
-  n = parse_expr(p, LOWEST);
-  head = n;
-
-  advance(p);
-
-  while (!current(p, TOKEN_RIGHT_BRACE) && !current(p, TOKEN_EOF)) {
-    node_t *stmts = parse_expr(p, LOWEST);
-
-    if (stmts != NULL) {
-      n->next = stmts;
-      n = n->next;
+  while (!at(parser, TOKEN_RIGHT_BRACE) && !at(parser, TOKEN_EOF)) {
+    statement = parse_statement(parser);
+    if (!statement) {
+      free_node_list(head);
+      return NULL;
     }
-    advance(p);
+
+    append_node(&head, &tail, statement);
   }
-  advance(p);
+
   return head;
 }
 
-static node_t *parse_tracepoint(parser_t *parser) {
-  char *category, *event, *name;
-  size_t name_len;
+static node_t *parse_block(parser_t *parser) {
   node_t *stmts;
 
-  if (!expect_next_token(parser, TOKEN_IDENT))
-    bad_token(parser, TOKEN_IDENT, true);
-  category = string_equal(parser->this_tok->literal, "syscall")
-                 ? string_duplicate("syscalls")
-                 : string_duplicate(parser->this_tok->literal);
+  if (!expect_token(parser, TOKEN_LEFT_BRACE))
+    return NULL;
 
-  if (!expect_next_token(parser, TOKEN_COLON))
-    bad_token(parser, TOKEN_COLON, true);
-  if (!expect_next_token(parser, TOKEN_IDENT))
-    bad_token(parser, TOKEN_IDENT, true);
-  event = parser->this_tok->literal;
+  stmts = parse_statement_list(parser);
+  if (!stmts && failed(parser))
+    return NULL;
 
-  name_len = strlen(category) + strlen(event) + 2;
-  name = xmalloc(name_len);
-  snprintf(name, name_len, "%s/%s", category, event);
+  if (!expect_token(parser, TOKEN_RIGHT_BRACE)) {
+    free_node_list(stmts);
+    return NULL;
+  }
+
+  return stmts;
+}
+
+/* Program items */
+
+static node_t *parse_special_block(parser_t *parser) {
+  char *name = string_duplicate(token_literal(current(parser)));
+  node_t *stmts;
+
+  shift(parser);
+
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser)) {
+    free(name);
+    return NULL;
+  }
+
+  return node_test_new(name, stmts);
+}
+
+/*
+ * The category is kept exactly as the script writes it; `probe 类别:事件`
+ * becomes `类别/事件`. The parser only builds a name, so a category that does
+ * not match a kernel `events/` directory is reported later, where the path is
+ * used.
+ */
+static node_t *parse_probe(parser_t *parser) {
+  char *category, *event, *name;
+  size_t size;
+  node_t *stmts;
+
+  shift(parser); /* 'probe' */
+
+  category = take_literal(parser, TOKEN_IDENT);
+  if (!category)
+    return NULL;
+
+  if (!expect_token(parser, TOKEN_COLON)) {
+    free(category);
+    return NULL;
+  }
+
+  event = take_literal(parser, TOKEN_IDENT);
+  if (!event) {
+    free(category);
+    return NULL;
+  }
+
+  size = strlen(category) + strlen(event) + 2;
+  name = xmalloc(size);
+  snprintf(name, size, "%s/%s", category, event);
   free(category);
+  free(event);
 
-  if (!expect_next_token(parser, TOKEN_LEFT_BRACE))
-    bad_token(parser, TOKEN_LEFT_BRACE, true);
-  stmts = parse_block_stmts(parser);
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser)) {
+    free(name);
+    return NULL;
+  }
 
   return node_probe_new(name, stmts);
 }
@@ -434,63 +710,88 @@ static node_t *parse_kprobe(parser_t *parser) {
   char *name;
   node_t *stmts;
 
-  if (!expect_next_token(parser, TOKEN_IDENT))
-    bad_token(parser, TOKEN_IDENT, true);
-  name = string_duplicate(parser->this_tok->literal);
+  shift(parser); /* 'kprobe' */
 
-  if (!expect_next_token(parser, TOKEN_LEFT_BRACE))
-    bad_token(parser, TOKEN_LEFT_BRACE, true);
-  stmts = parse_block_stmts(parser);
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name)
+    return NULL;
+
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser)) {
+    free(name);
+    return NULL;
+  }
 
   return node_kprobe_new(name, stmts);
 }
 
-static node_t *parse_special_block(parser_t *parser) {
-  char *name;
-  node_t *stmts;
-
-  name = string_duplicate(parser->this_tok->literal);
-  advance(parser);
-  stmts = parse_block_stmts(parser);
-
-  return node_test_new(name, stmts);
+static node_t *parse_item(parser_t *parser) {
+  switch (current_type(parser)) {
+  case TOKEN_PROBE:
+    return parse_probe(parser);
+  case TOKEN_KPROBE:
+    return parse_kprobe(parser);
+  case TOKEN_BEGIN:
+  case TOKEN_END:
+    return parse_special_block(parser);
+  default:
+    set_unexpected(parser, "probe, kprobe, BEGIN, or END");
+    return NULL;
+  }
 }
 
-static node_t *parse_script(parser_t *parser) {
-  if (current(parser, TOKEN_BEGIN) || current(parser, TOKEN_END))
-    return parse_special_block(parser);
-  if (current(parser, TOKEN_PROBE))
-    return parse_tracepoint(parser);
-  if (current(parser, TOKEN_KPROBE))
-    return parse_kprobe(parser);
+/* Program */
 
-  return NULL;
+parser_t *parser_init(lexer_t *lexer) {
+  parser_t *parser = xcalloc(1, sizeof(*parser));
+  size_t i;
+
+  parser->lexer = lexer;
+
+  for (i = 0; i < PARSER_LOOKAHEAD; i++)
+    parser->tokens[i] = lexer_next_token(lexer);
+
+  return parser;
 }
 
 node_t *parse_program(parser_t *parser) {
-  node_t *head, *node, *script;
+  node_t *head = NULL, *tail = NULL, *item;
 
-  head = parse_script(parser);
-  if (!head)
-    fatal("expected probe, kprobe, BEGIN, or END\n");
+  if (failed(parser))
+    return NULL;
 
-  node = head;
-  while (!current(parser, TOKEN_EOF)) {
-    script = parse_script(parser);
-    if (!script)
-      fatal("expected probe, kprobe, BEGIN, or END\n");
+  while (!at(parser, TOKEN_EOF)) {
+    item = parse_item(parser);
+    if (!item) {
+      free_node_list(head);
+      return NULL;
+    }
 
-    node->next = script;
-    node = script;
+    append_node(&head, &tail, item);
   }
 
-  free_parser(parser);
+  if (!head) {
+    set_error(parser, "expected probe, kprobe, BEGIN, or END, got an empty "
+                      "script");
+    return NULL;
+  }
 
   return head;
 }
 
-void free_parser(parser_t *parser) {
+const char *parser_error(const parser_t *parser) {
+  return parser ? parser->error : "";
+}
+
+void parser_destroy(parser_t *parser) {
+  size_t i;
+
+  if (!parser)
+    return;
+
+  for (i = 0; i < PARSER_LOOKAHEAD; i++)
+    token_destroy(parser->tokens[i]);
+
   lexer_destroy(parser->lexer);
-  token_destroy(parser->this_tok);
-  token_destroy(parser->next_tok);
+  free(parser);
 }

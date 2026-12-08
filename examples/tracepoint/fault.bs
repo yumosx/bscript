@@ -3,6 +3,6 @@ BEGIN {
 }
 
 probe exceptions:page_fault_user{
-    map[comm()] |> count();
+    map[comm()].count();
     out("%-18d %-16s\n", pid(), comm());
 }

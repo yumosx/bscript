@@ -2,7 +2,7 @@ BEGIN {
     out("%-18s %-16s %-14s %-12s\n", "PID", "COMM", "LEN", "FD");
 }
 
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
     fd  := args->fd;
 

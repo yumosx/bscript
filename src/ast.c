@@ -1,15 +1,11 @@
 #include "ast.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 
-#include "log.h"
 #include "memory.h"
-#include "text.h"
-#include "vector.h"
 
 node_t *node_new(node_type t) {
-  node_t *n = xmalloc(sizeof(*n));
+  node_t *n = xcalloc(1, sizeof(*n));
 
   n->type = t;
   return n;
@@ -24,13 +20,31 @@ node_t *node_var_new(char *name) {
 
 node_t *node_str_new(char *str) {
   node_t *n = node_new(NODE_STR);
+
   n->name = str;
   return n;
 }
 
 node_t *node_int_new(size_t integer) {
   node_t *n = node_new(NODE_INT);
+
   n->integer = integer;
+  return n;
+}
+
+node_t *node_call_new(char *name, node_t *args) {
+  node_t *n = node_new(NODE_CALL);
+
+  n->name = name;
+  n->call.args = args;
+  return n;
+}
+
+node_t *node_map_new(char *name, node_t *args) {
+  node_t *n = node_new(NODE_MAP);
+
+  n->name = name;
+  n->map.args = args;
   return n;
 }
 
@@ -56,12 +70,13 @@ node_t *node_assign_new(node_t *left, node_t *expr) {
 
 node_t *node_rec_new(node_t *args) {
   node_t *n = node_new(NODE_REC);
+
   n->rec.args = args;
   return n;
 }
 
 node_t *node_if_new(node_t *cond, node_t *then, node_t *els) {
-  node_t *c, *n = node_new(NODE_IF);
+  node_t *n = node_new(NODE_IF);
 
   n->iff.cond = cond;
   n->iff.then = then;
@@ -81,6 +96,7 @@ node_t *node_unroll_new(size_t count, node_t *stmts) {
 
 node_t *node_cast_new(char *name, char *value) {
   node_t *n = node_new(NODE_CAST);
+
   n->cast.name = name;
   n->cast.value = value;
   return n;
@@ -122,41 +138,69 @@ node_t *node_test_new(char *name, node_t *stmts) {
   return n;
 }
 
-static int do_list(node_t *head) {
-  node_t *elem, *next = head;
+void free_node_list(node_t *node) {
+  node_t *next;
 
-  for (elem = next; elem;) {
-    next = elem->next;
-    free_node(elem);
-    elem = next;
+  for (; node; node = next) {
+    next = node->next;
+    node->next = NULL;
+    free_node(node);
   }
-
-  return 0;
 }
 
 void free_node(node_t *node) {
+  if (!node)
+    return;
+
   switch (node->type) {
   case NODE_PROBE:
   case NODE_KPROBE:
+  case NODE_TEST:
     free(node->probe.name);
-    do_list(node->probe.stmts);
+    free_node_list(node->probe.stmts);
+    break;
+  case NODE_IF:
+    free_node_list(node->iff.cond);
+    free_node_list(node->iff.then);
+    free_node_list(node->iff.els);
+    break;
+  case NODE_UNROLL:
+    free_node_list(node->unroll.stmts);
+    break;
+  case NODE_DEC:
+    free_node_list(node->dec.var);
+    free_node_list(node->dec.expr);
+    break;
+  case NODE_ASSIGN:
+    free_node_list(node->assign.lval);
+    free_node_list(node->assign.expr);
+    break;
+  case NODE_EXPR:
+    free_node_list(node->expr.left);
+    free_node_list(node->expr.right);
     break;
   case NODE_CALL:
     free(node->name);
-    if (node->call.args)
-      do_list(node->call.args);
+    free_node_list(node->call.args);
     break;
-  case NODE_DEC:
-    free(node->dec.var);
-    free(node->dec.expr);
+  case NODE_MAP:
+    free(node->name);
+    free_node_list(node->map.args);
     break;
   case NODE_REC:
-    do_list(node->rec.args);
+    free_node_list(node->rec.args);
     break;
+  case NODE_CAST:
+    free(node->cast.name);
+    free(node->cast.value);
+    break;
+  case NODE_VAR:
   case NODE_STR:
     free(node->name);
     break;
   default:
     break;
   }
+
+  free(node);
 }

@@ -3,5 +3,5 @@ BEGIN {
 }
 
 probe skb:consume_skb{
-    map[comm()] |> count();    
+    map[comm()].count();    
 }

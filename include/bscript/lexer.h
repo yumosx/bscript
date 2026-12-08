@@ -28,6 +28,7 @@
   TYPE(TOKEN_EQ, "Equal")                                                      \
   TYPE(TOKEN_SEMICOLON, "Semicolon")                                           \
   TYPE(TOKEN_IF, "If")                                                         \
+  TYPE(TOKEN_ELSE, "Else")                                                     \
   TYPE(TOKEN_UNROLL, "Unroll")                                                 \
   TYPE(TOKEN_DECLARE, "Declare")                                               \
   TYPE(TOKEN_PLUS, "Plus")                                                     \
@@ -39,7 +40,7 @@
   TYPE(TOKEN_LE, "Le")                                                         \
   TYPE(TOKEN_HASH, "Hash")                                                     \
   TYPE(TOKEN_ACCESS, "Access")                                                 \
-  TYPE(TOKEN_PIPE, "Pipe")                                                     \
+  TYPE(TOKEN_DOT, "Dot")                                                       \
   TYPE(TOKEN_EOF, "End of File")
 
 #define TYPE(_type, _typestr) _type,

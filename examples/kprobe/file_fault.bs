@@ -1,4 +1,4 @@
 kprobe filemap_fault{
-    map[comm()] |> count();
+    map[comm()].count();
     out("%s\n", comm());
 }

@@ -2,7 +2,7 @@ BEGIN {
     out("%-18s %-16s\n", "PID", "COMM");
 }
 
-probe syscall:sys_enter_brk {
-    map[comm()] |> count();
+probe syscalls:sys_enter_brk {
+    map[comm()].count();
     out("%-18d %-16s\n", pid(), comm());
 }

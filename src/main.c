@@ -41,17 +41,6 @@ void print_map(symtable_t *st) {
   }
 }
 
-static void free_script(node_t *node) {
-  node_t *next;
-
-  while (node) {
-    next = node->next;
-    free_node(node);
-    free(node);
-    node = next;
-  }
-}
-
 void run(node_t *node) {
   node_t *head;
   ebpf_t *code;
@@ -97,8 +86,17 @@ int main(int argc, char **argv) {
   parser = parser_init(lexer);
   node = parse_program(parser);
 
+  if (!node) {
+    log_error("%s: %s\n", filename, parser_error(parser));
+    parser_destroy(parser);
+    free(input);
+    return EXIT_FAILURE;
+  }
+
+  parser_destroy(parser);
+
   run(node);
-  free_script(node);
+  free_node_list(node);
   free(input);
   return EXIT_SUCCESS;
 }

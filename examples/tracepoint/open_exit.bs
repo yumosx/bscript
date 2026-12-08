@@ -2,11 +2,11 @@ BEGIN{
     out("%-18s %-16s %-6s %s\n", "PID", "COMM", "FD", "PATH");
 }
 
-probe syscall:sys_enter_open {
+probe syscalls:sys_enter_open {
     enter[pid()] := args->filename;
 }
 
-probe syscall:sys_exit_open {
+probe syscalls:sys_exit_open {
     ret := args->ret;
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }

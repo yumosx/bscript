@@ -3,5 +3,5 @@ BEGIN {
 }
 
 probe power:cpu_frequency{
-    curfreq[cpu()] |> count();
+    curfreq[cpu()].count();
 }

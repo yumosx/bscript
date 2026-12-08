@@ -164,6 +164,15 @@ void test_single_char_tokens(test_suite_t *suite) {
 
   token_destroy(token);
   lexer_destroy(lexer);
+
+  lexer = lexer_init(".");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_DOT, token->type);
+  ASSERT_STR_EQ(".", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
 }
 
 void test_two_char_tokens(test_suite_t *suite) {
@@ -190,15 +199,6 @@ void test_two_char_tokens(test_suite_t *suite) {
 
   ASSERT_EQ(TOKEN_ACCESS, token->type);
   ASSERT_STR_EQ("->", token->literal);
-
-  token_destroy(token);
-  lexer_destroy(lexer);
-
-  lexer = lexer_init("|>");
-  token = lexer_next_token(lexer);
-
-  ASSERT_EQ(TOKEN_PIPE, token->type);
-  ASSERT_STR_EQ("|>", token->literal);
 
   token_destroy(token);
   lexer_destroy(lexer);
@@ -363,6 +363,22 @@ void test_strings(test_suite_t *suite) {
 
   token_destroy(token);
   lexer_destroy(lexer);
+
+  /* An unterminated literal must stop at the end of the input. */
+  lexer = lexer_init("\"unterminated");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_STRING, token->type);
+  ASSERT_STR_EQ("unterminated", token->literal);
+
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_EOF, token->type);
+  ASSERT_STR_EQ("", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
 }
 
 void test_comments(test_suite_t *suite) {
@@ -380,6 +396,14 @@ void test_comments(test_suite_t *suite) {
 
   ASSERT_EQ(TOKEN_INT, token->type);
   ASSERT_STR_EQ("123", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
+
+  lexer = lexer_init("// comment without newline");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_EOF, token->type);
 
   token_destroy(token);
   lexer_destroy(lexer);
@@ -447,6 +471,15 @@ void test_illegal_tokens(test_suite_t *suite) {
 
   ASSERT_EQ(TOKEN_ILLEGAL, token->type);
   ASSERT_NULL(token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
+
+  /* The old `|>` pipeline operator is gone; a bare `|` is not a token. */
+  lexer = lexer_init("|>");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_ILLEGAL, token->type);
 
   token_destroy(token);
   lexer_destroy(lexer);

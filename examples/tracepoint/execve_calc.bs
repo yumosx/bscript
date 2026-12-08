@@ -1,4 +1,4 @@
-probe syscall:sys_exit_execve {
+probe syscalls:sys_exit_execve {
     a := 1+ 2;
     out("%d\n", a);
 }

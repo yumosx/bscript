@@ -1,34 +1,53 @@
 #ifndef BSCRIPT_PARSER_H
 #define BSCRIPT_PARSER_H
 
+#include <stddef.h>
+
 #include "ast.h"
 #include "lexer.h"
 
-typedef enum {
-  LOWEST = 1,
-  DEC,
-  ASSIGN,       //=
-  LOG_OR,       //||
-  LOG_AND,      //&&
-  EQUALS,       //==
-  LESSGREATERA, //> or <
-  SUM,          //+
-  PRODUCT,      //*
-  PREFIX,       //! 1
-  PIPE,
-  CALL,
-  INDEX,
-} seq_t;
+/*
+ * Recursive descent parser for the bscript dialect.
+ *
+ * Grammar
+ * -------
+ *   program     := item+
+ *   item        := "probe" IDENT ":" IDENT block
+ *                | "kprobe" IDENT block
+ *                | ("BEGIN" | "END") block
+ *   block       := "{" statement* "}"
+ *   statement   := "if" "(" expression ")" block ("else" (block | statement))?
+ *                | "unroll" INT block
+ *                | lvalue ":=" (cast | expression) ";"
+ *                | lvalue "=" expression ";"
+ *                | expression ";"
+ *   cast        := "(" IDENT "*" ")" IDENT
+ *   lvalue      := IDENT | IDENT "[" argument ("," argument)* "]"
+ *   expression  := binary expression with these precedences, loosest first:
+ *                  "=="  "< <= > >="  "+ -"  "* /"  "->"
+ *                  postfix "(" argument, ... ")", "[" argument, ... "]"
+ *                  and "." IDENT "(" argument, ... ")"
+ *                  primary INT | STRING | IDENT
+ *
+ * Declarations and assignments are statements, not operators: the parser never
+ * hides a symbol definition inside an expression.
+ *
+ * A map method call is written `map[key].count()` and becomes an NODE_EXPR with
+ * opcode OP_METHOD, the map on the left and the method call on the right.
+ *
+ * Errors
+ * ------
+ * parse_program() returns NULL when the source is not valid and never exits the
+ * process. parser_error() describes the first problem found, in terms of the
+ * expected construct, the token found and the token position. The caller keeps
+ * ownership of the parser and must call parser_destroy().
+ */
 
-typedef struct parser_t {
-  lexer_t *lexer;
-  token_t *this_tok;
-  token_t *next_tok;
-} parser_t;
+typedef struct parser_t parser_t;
 
-parser_t *parser_init(lexer_t *l);
-node_t *parse_expr(parser_t *p, seq_t s);
-node_t *parse_block_stmts(parser_t *p);
-node_t *parse_program(parser_t *p);
-void free_parser(parser_t *p);
+parser_t *parser_init(lexer_t *lexer);
+node_t *parse_program(parser_t *parser);
+const char *parser_error(const parser_t *parser);
+void parser_destroy(parser_t *parser);
+
 #endif

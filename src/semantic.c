@@ -192,7 +192,7 @@ void annot_expr(node_t *expr, ebpf_t *ctx) {
   opcode = expr->expr.opcode;
 
   switch (opcode) {
-  case OP_PIPE:
+  case OP_METHOD:
     annot_map_method(expr, ctx);
     break;
   case OP_ACCESS:
@@ -366,7 +366,7 @@ void assign_expr(node_t *node, ebpf_t *code) {
   node_t *right = node->expr.right;
 
   switch (op) {
-  case OP_PIPE:
+  case OP_METHOD:
     assign_method(node, code);
     return;
   default:

@@ -34,17 +34,7 @@ extern test_suite_t *g_current_suite;
 
 #define TEST_CASE(test_name)                                                   \
   do {                                                                         \
-    test_result_t *result =                                                    \
-        &g_current_suite->results[g_current_suite->result_count];              \
-    memset(result, 0, sizeof(test_result_t));                                  \
-    do {                                                                       \
-      const char *__test_name_str = #test_name;                                \
-      strncpy(result->name, __test_name_str, TEST_MAX_NAME_LEN - 1);           \
-    } while (0);                                                               \
-    result->file = __FILE__;                                                   \
-    result->line = __LINE__;                                                   \
-    result->passed = true;                                                     \
-    g_current_suite->result_count++;                                           \
+    test_suite_begin_result(g_current_suite, #test_name, __FILE__, __LINE__);  \
     test_##test_name(g_current_suite);                                         \
   } while (0)
 
@@ -224,6 +214,11 @@ extern test_suite_t *g_current_suite;
   } while (0)
 
 test_suite_t *test_suite_create(const char *name);
+test_result_t *test_suite_begin_result(test_suite_t *suite, const char *name,
+                                       const char *file, int line);
+void test_result_fail(test_result_t *result, const char *file, int line,
+                      const char *format, ...)
+    __attribute__((format(printf, 4, 5)));
 void test_suite_destroy(test_suite_t *suite);
 void test_suite_run(test_suite_t *suite);
 void test_suite_print_results(test_suite_t *suite);

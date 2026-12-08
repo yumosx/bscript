@@ -26,9 +26,10 @@ token_type classify_token_type(char *str) {
     const char *keyword;
     token_type type;
   } keywords[] = {
-      {"probe", TOKEN_PROBE}, {"kprobe", TOKEN_KPROBE},
-      {"BEGIN", TOKEN_BEGIN}, {"END", TOKEN_END},
-      {"if", TOKEN_IF},       {"unroll", TOKEN_UNROLL},
+      {"probe", TOKEN_PROBE},   {"kprobe", TOKEN_KPROBE},
+      {"BEGIN", TOKEN_BEGIN},   {"END", TOKEN_END},
+      {"if", TOKEN_IF},         {"else", TOKEN_ELSE},
+      {"unroll", TOKEN_UNROLL},
   };
 
   for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
@@ -109,7 +110,11 @@ char *scan_string_literal(lexer_t *l) {
 
   memcpy(str, l->input + pos, len);
   str[len] = 0;
-  l->pos++;
+
+  /* An unterminated literal ends the input: never step past the terminator. */
+  if (l->input[l->pos] == '"')
+    l->pos++;
+
   l->read_pos = l->pos + 1;
   l->ch = l->input[l->pos];
 
@@ -176,7 +181,8 @@ token_t *lexer_next_token(lexer_t *lexer) {
 
   case '/':
     if (lexer->input[lexer->read_pos] == '/') {
-      while (lexer->input[lexer->pos] != '\n') {
+      while (lexer->input[lexer->pos] != '\n' &&
+             lexer->input[lexer->pos] != '\0') {
         advance_char(lexer);
       }
       return lexer_next_token(lexer);
@@ -201,11 +207,8 @@ token_t *lexer_next_token(lexer_t *lexer) {
     }
     return make_token(lexer, TOKEN_SUB, "-");
 
-  case '|':
-    if (lexer->input[lexer->read_pos] == '>') {
-      return make_two_char_token(lexer, TOKEN_PIPE, "|>");
-    }
-    break;
+  case '.':
+    return make_token(lexer, TOKEN_DOT, ".");
 
   case '=':
     if (lexer->input[lexer->read_pos] == '=') {

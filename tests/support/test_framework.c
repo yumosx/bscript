@@ -30,6 +30,64 @@ test_suite_t *test_suite_create(const char *name) {
   return suite;
 }
 
+static void test_suite_reserve(test_suite_t *suite, int required) {
+  int capacity;
+  test_result_t *results;
+
+  if (required <= suite->result_capacity)
+    return;
+
+  capacity = suite->result_capacity ? suite->result_capacity : 16;
+  while (capacity < required)
+    capacity *= 2;
+
+  results =
+      (test_result_t *)realloc(suite->results, sizeof(*results) * capacity);
+  if (!results) {
+    fprintf(stderr, "Failed to grow test results\n");
+    exit(EXIT_FAILURE);
+  }
+
+  suite->results = results;
+  suite->result_capacity = capacity;
+}
+
+test_result_t *test_suite_begin_result(test_suite_t *suite, const char *name,
+                                       const char *file, int line) {
+  test_result_t *result;
+
+  if (!suite)
+    return NULL;
+
+  test_suite_reserve(suite, suite->result_count + 1);
+
+  result = &suite->results[suite->result_count++];
+  memset(result, 0, sizeof(*result));
+  strncpy(result->name, name, TEST_MAX_NAME_LEN - 1);
+  result->name[TEST_MAX_NAME_LEN - 1] = '\0';
+  result->file = file;
+  result->line = line;
+  result->passed = true;
+
+  return result;
+}
+
+void test_result_fail(test_result_t *result, const char *file, int line,
+                      const char *format, ...) {
+  va_list arguments;
+
+  if (!result)
+    return;
+
+  result->passed = false;
+  result->file = file;
+  result->line = line;
+
+  va_start(arguments, format);
+  vsnprintf(result->message, sizeof(result->message), format, arguments);
+  va_end(arguments);
+}
+
 void test_suite_destroy(test_suite_t *suite) {
   if (suite) {
     free(suite->results);
