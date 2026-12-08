@@ -119,6 +119,7 @@ static int run(const char *filename, node_t *node) {
       continue;
 
     code = ebpf_new();
+    code->name = item->probe.name;
     backend_compile_probe(&b, item, probe_index, code);
 
     if (dump_ir) {
@@ -131,7 +132,7 @@ static int run(const char *filename, node_t *node) {
     }
 
     if (load_programs) {
-      int id = 0;
+      int id = 0, rc = 0;
 
       if (item->type == NODE_PROBE)
         id = bpf_get_probe_id(item->probe.name);
@@ -139,11 +140,16 @@ static int run(const char *filename, node_t *node) {
         id = bpf_get_kprobe_id(item->probe.name);
 
       if (item->type == NODE_PROBE)
-        bpf_probe_attach(code, id);
+        rc = attach_probe(code, id);
       else if (item->type == NODE_KPROBE)
-        bpf_kprobe_attach(code, id);
+        rc = bpf_kprobe_attach(code, id);
       else
-        bpf_test_attach(code);
+        rc = bpf_test_attach(code);
+
+      if (rc != 0) {
+        log_error("failed to attach %s (id=%d)\n", item->probe.name, id);
+        status = EXIT_FAILURE;
+      }
     }
 
     free(code);

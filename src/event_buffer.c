@@ -58,9 +58,11 @@ int evqueue_init(evpipe_t *evp, uint32_t cpu, size_t size) {
   evqueue_t *q = &evp->q[cpu];
   int err;
 
+  attr.size = sizeof(attr);
   attr.type = PERF_TYPE_SOFTWARE;
   attr.config = PERF_COUNT_SW_BPF_OUTPUT;
   attr.sample_type = PERF_SAMPLE_RAW;
+  attr.sample_period = 1;
   attr.wakeup_events = 1;
 
   q->fd = perf_event_open(&attr, -1, cpu, -1, 0);
@@ -78,6 +80,10 @@ int evqueue_init(evpipe_t *evp, uint32_t cpu, size_t size) {
   if (q->mem == MAP_FAILED) {
     fatal("cannot mmap event queue\n");
   }
+
+  /* The output channel only produces samples once it is enabled. */
+  if (ioctl(q->fd, PERF_EVENT_IOC_ENABLE, 0))
+    fatal("cannot enable event queue\n");
 
   evp->poll[cpu].fd = q->fd;
   evp->poll[cpu].events = POLLIN;
@@ -172,7 +178,6 @@ struct ret_value evqueue_drain(evqueue_t *q) {
 struct ret_value evpipe_loop(evpipe_t *evp, int *sig, int timeout) {
   struct ret_value ret;
   int cpu, ready;
-
   for (; !(*sig);) {
     ready = poll(evp->poll, evp->ncpus, timeout);
 

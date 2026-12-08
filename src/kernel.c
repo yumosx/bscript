@@ -82,82 +82,186 @@ int bpf_test_attach(ebpf_t *ctx) {
   return _bpf(BPF_PROG_TEST_RUN, &attr);
 }
 
+static int attach_fd_keepalive(int fd);
+
 int bpf_kprobe_attach(ebpf_t *ctx, int id) {
   struct perf_event_attr attr = {};
+  int ncpus, cpu;
 
-  int ed, bd;
-
+  attr.size = sizeof(attr);
   attr.type = PERF_TYPE_TRACEPOINT;
   attr.sample_type = PERF_SAMPLE_RAW;
   attr.sample_period = 1;
   attr.wakeup_events = 1;
   attr.config = id;
 
-  bd = bpf_prog_load(BPF_PROG_TYPE_KPROBE, ctx->prog, ctx->ip - ctx->prog);
+  ncpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
 
-  if (bd < 0) {
-    perror("bpf");
-    fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
-    return 1;
-  }
+  for (cpu = 0; cpu < ncpus; cpu++) {
+    int bd, ed;
 
-  ed = perf_event_open(&attr, -1, 0, -1, 0);
+    /* One program load per CPU; see bpf_probe_attach(). */
+    bd = bpf_prog_load(BPF_PROG_TYPE_KPROBE, ctx->prog, ctx->ip - ctx->prog);
+    if (bd < 0) {
+      perror("bpf");
+      fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
+      return 1;
+    }
 
-  if (ed < 0) {
-    perror("perf_event_open");
-    return 1;
-  }
+    ed = perf_event_open(&attr, -1, cpu, -1, 0);
+    if (ed < 0) {
+      perror("perf_event_open");
+      return 1;
+    }
 
-  if (ioctl(ed, PERF_EVENT_IOC_ENABLE, 0)) {
-    perror("perf enable");
-    return 1;
-  }
+    if (ioctl(ed, PERF_EVENT_IOC_SET_BPF, bd)) {
+      perror("perf attach");
+      return 1;
+    }
 
-  if (ioctl(ed, PERF_EVENT_IOC_SET_BPF, bd)) {
-    perror("perf attach");
-    return 1;
+    if (ioctl(ed, PERF_EVENT_IOC_ENABLE, 0)) {
+      perror("perf enable");
+      return 1;
+    }
+
+    attach_fd_keepalive(ed);
+    attach_fd_keepalive(bd);
   }
 
   return 0;
 }
 
+/*
+ * Attaches one perf event per online CPU. A single CPU-0 attachment would miss
+ * every event that runs elsewhere, which is the common case on SMP hosts.
+ * The fds are kept in a static table so they stay open for the process
+ * lifetime; the events must not be closed while tracing.
+ */
+#define MAX_ATTACHED_EVENTS 4096
+static int attached_fds[MAX_ATTACHED_EVENTS];
+static size_t attached_count;
+
+static int attach_fd_keepalive(int fd) {
+  if (attached_count >= MAX_ATTACHED_EVENTS)
+    return -1;
+
+  attached_fds[attached_count++] = fd;
+  return 0;
+}
+
+/*
+ * Attaches through BPF_RAW_TRACEPOINT_OPEN, which does not go through
+ * perf_event. Some environments restrict perf_event based tracepoints while
+ * raw tracepoints still work. The raw tracepoint name is the event name for
+ * regular tracepoints (sched_wakeup, skb_consume_skb, ...).
+ */
+static int bpf_raw_tracepoint_attach(ebpf_t *ctx, const char *event_name) {
+  union bpf_attr attr;
+  int bd, fd;
+
+  bd = bpf_prog_load(BPF_PROG_TYPE_RAW_TRACEPOINT, ctx->prog,
+                     ctx->ip - ctx->prog);
+  if (bd < 0) {
+    perror("bpf");
+    fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
+    return -1;
+  }
+
+  memset(&attr, 0, sizeof(attr));
+  attr.raw_tracepoint.name = ptr_to_u64(event_name);
+  attr.raw_tracepoint.prog_fd = bd;
+
+  fd = _bpf(BPF_RAW_TRACEPOINT_OPEN, &attr);
+  if (fd < 0) {
+    attach_fd_keepalive(bd); /* keep the program for diagnostics */
+    return -1;
+  }
+
+  attach_fd_keepalive(fd);
+  attach_fd_keepalive(bd);
+  return 0;
+}
+
 int bpf_probe_attach(ebpf_t *ctx, int id) {
   struct perf_event_attr attr = {};
+  int ncpus, cpu;
+  size_t attached = 0;
 
-  int ed, bd;
-
+  attr.size = sizeof(attr);
   attr.type = PERF_TYPE_TRACEPOINT;
   attr.sample_type = PERF_SAMPLE_RAW;
   attr.sample_period = 1;
   attr.wakeup_events = 1;
   attr.config = id;
 
-  bd = bpf_prog_load(BPF_PROG_TYPE_TRACEPOINT, ctx->prog, ctx->ip - ctx->prog);
+  ncpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
 
-  if (bd < 0) {
-    perror("bpf");
-    fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
-    return 1;
+  for (cpu = 0; cpu < ncpus; cpu++) {
+    int bd, ed;
+
+    /*
+     * Some kernels reject attaching one program fd to a second perf event
+     * with EEXIST, so each CPU gets its own load of the same instructions.
+     */
+    bd =
+        bpf_prog_load(BPF_PROG_TYPE_TRACEPOINT, ctx->prog, ctx->ip - ctx->prog);
+    if (bd < 0) {
+      perror("bpf");
+      fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
+      return 1;
+    }
+
+    ed = perf_event_open(&attr, -1, cpu, -1, 0);
+    if (ed < 0) {
+      perror("perf_event_open");
+      return 1;
+    }
+
+    if (ioctl(ed, PERF_EVENT_IOC_SET_BPF, bd)) {
+      perror("perf attach");
+      return 1;
+    }
+
+    if (ioctl(ed, PERF_EVENT_IOC_ENABLE, 0)) {
+      perror("perf enable");
+      return 1;
+    }
+
+    attach_fd_keepalive(ed);
+    attach_fd_keepalive(bd);
+    attached++;
   }
 
-  ed = perf_event_open(&attr, -1, 0, -1, 0);
-
-  if (ed < 0) {
-    perror("perf_event_open");
-    return 1;
-  }
-
-  if (ioctl(ed, PERF_EVENT_IOC_ENABLE, 0)) {
-    perror("perf enable");
-    return 1;
-  }
-
-  if (ioctl(ed, PERF_EVENT_IOC_SET_BPF, bd)) {
-    perror("perf attach");
-    return 1;
-  }
-
+  log_info("attached %s on %zu cpu(s)\n", ctx->name ? ctx->name : "probe",
+           attached);
   return 0;
+}
+
+/*
+ * The event name for raw tracepoints is the part after the category slash.
+ * Syscall tracepoints are the exception: raw tracepoints only expose
+ * sys_enter/sys_exit, so they need the perf_event path.
+ */
+int attach_probe(ebpf_t *ctx, int id) {
+  const char *event = ctx->name;
+  const char *slash = event ? strchr(event, '/') : NULL;
+  int rc;
+
+  if (!slash)
+    return bpf_probe_attach(ctx, id);
+
+  /* syscalls/* cannot be attached as a per-event raw tracepoint. */
+  if (strncmp(event, "syscalls/", 9) == 0)
+    return bpf_probe_attach(ctx, id);
+
+  rc = bpf_raw_tracepoint_attach(ctx, slash + 1);
+  if (rc == 0) {
+    log_info("attached %s as raw tracepoint\n", event);
+    return 0;
+  }
+
+  /* Fall back to perf_event when the raw tracepoint does not exist. */
+  return bpf_probe_attach(ctx, id);
 }
 
 static int profile_perf_event_open(profile_t *profile, int cpu, int freq) {

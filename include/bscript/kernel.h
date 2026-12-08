@@ -89,6 +89,7 @@ extern int bpf_test_attach(ebpf_t *e);
 extern int bpf_get_probe_id(char *name);
 extern int bpf_get_kprobe_id(char *name);
 extern int bpf_probe_attach(ebpf_t *e, int id);
+extern int attach_probe(ebpf_t *ctx, int id);
 extern int bpf_kprobe_attach(ebpf_t *ctx, int id);
 extern btf_t *btf_load_vmlinux();
 extern int btf_get_field_off(const char *struct_name, const char *field_name);
