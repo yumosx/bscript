@@ -53,7 +53,7 @@ static fixture build(const char *source) {
   ir_allocate(f.prog);
 
   f.code = ebpf_new();
-  ir_emit_program(f.code, f.prog, 42); /* a stand-in perf map fd */
+  ir_emit_program(f.code, f.prog, 42); /* a stand-in ring buffer map fd */
 
   return f;
 }
@@ -188,7 +188,7 @@ void test_emit_map_lookup_checks_null(test_suite_t *suite) {
   release(f);
 }
 
-void test_emit_perf_output(test_suite_t *suite) {
+void test_emit_ring_output(test_suite_t *suite) {
   fixture f = build("probe p:e { out(\"%d\", pid()); }");
   bool found_map = false;
   size_t i;
@@ -203,7 +203,7 @@ void test_emit_perf_output(test_suite_t *suite) {
   }
 
   ASSERT_TRUE(found_map);
-  ASSERT_EQ(1, count_calls(f, BPF_FUNC_perf_event_output));
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
   release(f);
 }
 
@@ -338,7 +338,7 @@ TEST_SUITE(emit_tests) {
   TEST_CASE(emit_jump_offsets);
   TEST_CASE(emit_map_update_uses_pseudo_fd);
   TEST_CASE(emit_map_lookup_checks_null);
-  TEST_CASE(emit_perf_output);
+  TEST_CASE(emit_ring_output);
   TEST_CASE(emit_string_literal_zeroes_slot);
 }
 

@@ -10,7 +10,7 @@
 #include "kernel_types.h"
 #include "log.h"
 #include "memory.h"
-#include "record_print.h"
+#include "ring_buffer.h"
 #include "text.h"
 
 static int dump_ir = 0;
@@ -21,25 +21,9 @@ static void term(int sig) {
   term_sig = sig;
 }
 
-/*
- * One handler per out() call: the record tells us the byte layout and the call
- * supplies the format string. Registration order matches the kernel-side event
- * type ids assigned by evhandler_register().
- */
-typedef struct output_handler {
-  evhandler_t handler;
-  const sema_record *record;
-  const char *format;
-} output_handler;
-
-static int output_event(event_t *ev, void *priv) {
-  output_handler *out = priv;
-
-  record_print(stdout, out->record, out->format, ev->data, ev->size);
-  return 0;
-}
-
-static void register_outputs(sema_ctx *ctx, const node_t *program) {
+/* Registers every out() call with the ring buffer reader. */
+static void register_ring_outputs(sema_ctx *ctx, const node_t *program,
+                                  ring_output *ring) {
   const node_t *item;
 
   LIST_FOR_EACH(item, program) {
@@ -50,7 +34,6 @@ static void register_outputs(sema_ctx *ctx, const node_t *program) {
 
     LIST_FOR_EACH(stmt, item->probe.stmts) {
       const sema_record *record;
-      output_handler *out;
 
       if (stmt->type != NODE_CALL)
         continue;
@@ -58,15 +41,11 @@ static void register_outputs(sema_ctx *ctx, const node_t *program) {
         continue;
 
       record = sema_find_record(ctx, stmt);
-      if (!record)
-        continue;
-
-      out = xcalloc(1, sizeof(*out));
-      out->record = record;
-      out->format = stmt->call.args->name;
-      out->handler.priv = out;
-      out->handler.handle = output_event;
-      evhandler_register(&out->handler);
+      if (record) {
+        /* The script stores \n as two characters; decode it for output. */
+        char *format = string_unescape(stmt->call.args->name);
+        ring_output_register(ring, record, format);
+      }
     }
   }
 }
@@ -78,10 +57,11 @@ static void register_outputs(sema_ctx *ctx, const node_t *program) {
  */
 static int run(const char *filename, node_t *node) {
   sema_ctx *ctx = sema_ctx_create();
-  backend b = {.perf_fd = -1};
+  backend b = {.ring_fd = -1};
   node_t *item;
   size_t probe_index = 0;
   int status = EXIT_SUCCESS;
+  ring_output ring = {.mapfd = -1};
 
   sema_set_kernel_types(ctx, kernel_types_system());
   sema_analyze(ctx, node);
@@ -92,19 +72,15 @@ static int run(const char *filename, node_t *node) {
     return EXIT_FAILURE;
   }
 
-  /*
-   * The perf event array must exist before emission because its fd is baked
-   * into the bpf_perf_event_output call.
-   */
-  evpipe_t *evp = NULL;
-
-  if (load_programs) {
-    evp = xcalloc(1, sizeof(*evp));
-    evpipe_init(evp, 4 << 10);
+  if (load_programs && ring_output_init(&ring, 256 * 4096) != 0) {
+    sema_ctx_destroy(ctx);
+    return EXIT_FAILURE;
   }
 
-  backend_init(&b, ctx, evp ? evp->mapfd : -1);
-  register_outputs(ctx, node);
+  backend_init(&b, ctx, -1);
+  b.ring_fd = ring.mapfd;
+
+  register_ring_outputs(ctx, node, &ring);
 
   if (load_programs && backend_create_maps(&b, ctx) != 0) {
     backend_destroy(&b);
@@ -143,8 +119,6 @@ static int run(const char *filename, node_t *node) {
         rc = attach_probe(code, id);
       else if (item->type == NODE_KPROBE)
         rc = bpf_kprobe_attach(code, id);
-      else
-        rc = bpf_test_attach(code);
 
       if (rc != 0) {
         log_error("failed to attach %s (id=%d)\n", item->probe.name, id);
@@ -159,8 +133,9 @@ static int run(const char *filename, node_t *node) {
   if (load_programs) {
     siginterrupt(SIGINT, 1);
     signal(SIGINT, term);
-    evpipe_loop(evp, &term_sig, -1);
-    free(evp);
+
+    ring_output_loop(&ring, &term_sig);
+    ring_output_destroy(&ring);
   } else if (!dump_ir) {
     log_info("%s: compiled %zu probe(s); use --load to run\n", filename,
              probe_index);

@@ -2,7 +2,7 @@ CC ?= cc
 CPPFLAGS ?=
 CFLAGS ?= -Wall -Wextra -g -O2
 LDFLAGS ?=
-LDLIBS ?=
+LDLIBS ?= -lbpf
 
 CPPFLAGS += -Iinclude/bscript
 

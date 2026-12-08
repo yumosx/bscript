@@ -70,18 +70,6 @@ int bpf_map_create(enum bpf_map_type type, int ksize, int size, int entries) {
   return _bpf(BPF_MAP_CREATE, &attr);
 }
 
-int bpf_test_attach(ebpf_t *ctx) {
-  union bpf_attr attr;
-  int id;
-
-  memset(&attr, 0, sizeof(attr));
-  id = bpf_prog_load(BPF_PROG_TYPE_RAW_TRACEPOINT, ctx->prog,
-                     ctx->ip - ctx->prog);
-  attr.test.prog_fd = id;
-
-  return _bpf(BPF_PROG_TEST_RUN, &attr);
-}
-
 static int attach_fd_keepalive(int fd);
 
 int bpf_kprobe_attach(ebpf_t *ctx, int id) {

@@ -17,11 +17,11 @@ typedef struct backend {
   sema_ctx *ctx;
   ir_map **maps; /* one per sema_map, declaration order */
   size_t map_count;
-  int perf_fd; /* perf event array used by out() */
+  int ring_fd; /* ring buffer map used by out(), -1 when not loading */
 } backend;
 
-/* Records the semantic context and the perf map fd; creates nothing. */
-void backend_init(backend *b, sema_ctx *ctx, int perf_fd);
+/* Records the semantic context and the ring buffer fd; creates nothing. */
+void backend_init(backend *b, sema_ctx *ctx, int ring_fd);
 
 /* Creates all declared maps. Returns 0 on success, -1 on failure. */
 int backend_create_maps(backend *b, sema_ctx *ctx);

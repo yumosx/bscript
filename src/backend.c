@@ -18,9 +18,9 @@ static enum bpf_map_type kernel_type(sema_map_kind kind) {
 }
 
 /* Records the semantic context without creating any kernel object. */
-void backend_init(backend *b, sema_ctx *ctx, int perf_fd) {
+void backend_init(backend *b, sema_ctx *ctx, int ring_fd) {
   b->ctx = ctx;
-  b->perf_fd = perf_fd;
+  b->ring_fd = ring_fd;
 }
 
 int backend_create_maps(backend *b, sema_ctx *ctx) {
@@ -71,7 +71,7 @@ void backend_compile_probe(backend *b, const node_t *probe, size_t probe_index,
     }
   }
 
-  ir_emit_program(code, prog, b->perf_fd);
+  ir_emit_program(code, prog, b->ring_fd);
   ir_program_destroy(prog);
 }
 

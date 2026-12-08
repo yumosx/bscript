@@ -110,6 +110,7 @@ typedef struct sema_record {
   sema_record_field *fields;
   size_t count;
   size_t size; /* total record size in bytes */
+  size_t id;   /* index in the context, used as the ring buffer call id */
 } sema_record;
 
 /* Node-keyed type table: the AST is never annotated in place. */

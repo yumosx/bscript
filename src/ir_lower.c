@@ -104,13 +104,17 @@ static ir_value *lower_call(lower *l, const node_t *node) {
   insn->size = 0; /* no arguments for the scalar builtins */
 
   if (strcmp(node->name, "pid") == 0) {
-    insn->imm = 14; /* BPF_FUNC_get_current_pid_tgid */
+    insn->imm = 14;           /* BPF_FUNC_get_current_pid_tgid */
+    insn->string_storage = 1; /* take the high 32 bits */
   } else if (strcmp(node->name, "tid") == 0) {
     insn->imm = 14;
+    insn->string_storage = 0; /* low 32 bits */
   } else if (strcmp(node->name, "uid") == 0) {
     insn->imm = 15; /* BPF_FUNC_get_current_uid_gid */
+    insn->string_storage = 1;
   } else if (strcmp(node->name, "gid") == 0) {
     insn->imm = 15;
+    insn->string_storage = 0;
   } else if (strcmp(node->name, "cpu") == 0) {
     insn->imm = 8; /* BPF_FUNC_get_smp_processor_id */
   } else if (strcmp(node->name, "ns") == 0) {
@@ -362,12 +366,33 @@ static void lower_declaration(lower *l, const node_t *stmt) {
  * frame offset. The allocator places the whole staging area once and rewrites
  * these offsets, which keeps literals and variables from overlapping it.
  */
+/*
+ * The record staging area starts with an 8-byte call id used by the ring
+ * buffer reader to select the format string. Field offsets are shifted by
+ * that header, and the emitted size includes it.
+ */
+#define RECORD_HEADER_SIZE 8
+
 static void lower_output(lower *l, const node_t *call) {
   const sema_record *record = sema_find_record(l->ctx, call);
   size_t i;
 
   if (!record)
     return; /* sema already rejected the call */
+
+  /* Store the call id in the record header, at the record base. */
+  {
+    ir_value *header = ir_new_value(l->prog, sema_type_int, call);
+    ir_insn *insn = ir_emit(l->prog, IR_STORE_IMM, call->pos);
+
+    header->loc_kind = IR_LOC_STACK;
+    header->offset = (int16_t)(RECORD_HEADER_SIZE + record->size);
+    header->is_record = true;
+
+    insn->dst = header;
+    insn->imm = (int32_t)record->id;
+    ir_define(l->prog, header);
+  }
 
   for (i = 0; i < record->count; i++) {
     const sema_record_field *field = &record->fields[i];
@@ -376,7 +401,12 @@ static void lower_output(lower *l, const node_t *call) {
     ir_insn *insn;
 
     dst->loc_kind = IR_LOC_STACK;
-    dst->offset = (int16_t)(field->offset + field->size); /* record-relative */
+    /*
+     * Frame offset of this field: the record starts at r10-(header+size), so
+     * the field sits at r10-(size-field->offset). record->size excludes the
+     * header, which keeps the base and the first field distinct.
+     */
+    dst->offset = (int16_t)(record->size - field->offset);
     dst->is_record = true;
 
     ir_use(l->prog, src);
@@ -393,11 +423,11 @@ static void lower_output(lower *l, const node_t *call) {
     ir_insn *insn = ir_emit(l->prog, IR_EMIT, call->pos);
 
     base->loc_kind = IR_LOC_STACK;
-    base->offset = (int16_t)record->size; /* record-relative base */
+    base->offset = (int16_t)(RECORD_HEADER_SIZE + record->size);
     base->is_record = true;
 
     insn->lhs = base;
-    insn->size = record->size;
+    insn->size = RECORD_HEADER_SIZE + record->size;
     ir_use(l->prog, base);
   }
 }
