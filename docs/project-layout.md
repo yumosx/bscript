@@ -33,7 +33,7 @@
 
 ```shell
 make          # 构建 build/bscript
-make test     # 构建并运行 build/tests/run_tests
+make test     # 构建并运行 tests/unit/ 下的所有测试程序
 make clean    # 删除 build/
 make check    # 检查代码格式并运行静态分析
 make fmt      # 格式化项目源码和测试代码

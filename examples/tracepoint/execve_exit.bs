@@ -1,6 +1,4 @@
-#syscalls;
-
-probe sys_exit_execve{
+probe syscall:sys_exit_execve{
     arg := args->ret;
     out("%s", arg);
 }

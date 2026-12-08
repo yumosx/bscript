@@ -92,4 +92,6 @@ jobs:
         run: |
           make clean
           make CFLAGS="-Wall -Wextra -g -O0" test
-          valgrind --leak-check=full --error-exitcode=1 ./build/tests/run_tests
+          for test in build/tests/test_*; do
+            valgrind --leak-check=full --error-exitcode=1 "$test"
+          done

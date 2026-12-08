@@ -38,7 +38,7 @@ test -r /sys/kernel/btf/vmlinux
 git clone https://github.com/yumosx/bscript.git
 cd bscript
 make
-sudo ./build/bscript examples/tracepoint/open_exit.vnt
+sudo ./build/bscript examples/tracepoint/open_exit.bs
 ```
 
 `bscript` 接收一个脚本路径作为参数。程序会持续追踪事件，按 `Ctrl-C` 停止；停止后会输出已创建的 map。
@@ -46,40 +46,48 @@ sudo ./build/bscript examples/tracepoint/open_exit.vnt
 也可以直接运行内置示例：
 
 ```shell
-sudo ./build/bscript examples/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.bs
 ```
 
 ## 基本语法
 
-### 指定事件类别
+### 声明探针
 
-脚本开头使用 `#类别;` 指定事件类别。该类别对应 `/sys/kernel/debug/tracing/events/` 下的目录。
+tracepoint 使用 `probe 类别:事件` 声明。系统调用的类别名是 `syscall`，其他类别对应 `/sys/kernel/debug/tracing/events/` 下的目录。
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("%s\n", "hello, world");
+}
+
+probe net:net_dev_start_xmit {
+    out("%s\n", "network transmit");
 }
 ```
 
-系统调用使用 `#syscalls;`，kprobe 使用 `#kprobe;`。同一脚本中的探针属于同一个事件类别。
+kprobe 使用 `kprobe 函数名` 声明：
+
+```c
+kprobe dev_queue_xmit {
+    out("%s\n", comm());
+}
+```
+
+不再需要在脚本开头声明 `#类别;`，同一脚本可以混用不同类别的 tracepoint 和 kprobe。
 
 ### Hello, World
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%s\n", "start tracing execve");
 }
 
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
 
-- `probe` 声明一个探针，后面跟事件或内核函数名称。
+- `probe 类别:事件` 声明 tracepoint，`kprobe 函数名` 声明内核动态探针。
 - `BEGIN` 是特殊代码块，在脚本开始运行时执行一次，适合打印表头或提示信息。
 - `out()` 将事件数据发送到用户态并格式化输出。目前支持 `%d`（整数）和 `%s`（字符串），也支持宽度、左对齐等格式，例如 `%-18d`。
 
@@ -88,9 +96,7 @@ probe sys_enter_execve {
 使用 `:=` 声明变量。当前版本不支持给普通变量重新赋值。
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     a := 4 * 2;
     b := 4 + 2;
     c := 4 - 2;
@@ -105,9 +111,7 @@ probe sys_enter_execve {
 ### 条件语句
 
 ```c
-#syscalls;
-
-probe sys_enter_mmap {
+probe syscall:sys_enter_mmap {
     len := args->len;
 
     if (len > 0) {
@@ -132,9 +136,7 @@ probe sys_enter_mmap {
 示例：
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("pid: %d, cpu: %d, comm: %s\n", pid(), cpu(), comm());
 }
 ```
@@ -154,9 +156,7 @@ sudo cat /sys/kernel/debug/tracing/events/syscalls/sys_enter_mmap/format
 然后读取其中的 `len` 和 `fd`：
 
 ```c
-#syscalls;
-
-probe sys_enter_mmap {
+probe syscall:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -168,12 +168,10 @@ probe sys_enter_mmap {
 
 ### kprobe 参数与结构体
 
-使用 `#kprobe;` 声明 kprobe 脚本。通过 `arg0` 或 `arg1` 读取函数参数，并使用强制类型转换访问结构体字段。
+使用 `kprobe 函数名` 声明 kprobe。通过 `arg0` 或 `arg1` 读取函数参数，并使用强制类型转换访问结构体字段。
 
 ```c
-#kprobe;
-
-probe dev_queue_xmit {
+kprobe dev_queue_xmit {
     sk := (sk_buff*) arg0;
     out("comm: %s, len: %d\n", comm(), sk->len);
 }
@@ -186,13 +184,11 @@ bscript 使用内核 BTF 获取结构体字段偏移。kprobe 依赖内核函数
 map 可以按名称在多个探针之间共享。键放在方括号中，使用 `:=` 保存值：
 
 ```c
-#syscalls;
-
-probe sys_enter_open {
+probe syscall:sys_enter_open {
     enter[pid()] := args->filename;
 }
 
-probe sys_exit_open {
+probe syscall:sys_exit_open {
     ret := args->ret;
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }
@@ -201,9 +197,7 @@ probe sys_exit_open {
 使用 `|> count()` 对相同键的事件计数。map 的初始计数值为 0，每次事件发生后增加 1：
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     map[comm()] |> count();
 }
 ```
@@ -239,10 +233,10 @@ bscript/
 
 仓库提供了面向不同子系统的脚本：
 
-- [内存追踪](examples/tracepoint/mmap.vnt)：记录 `mmap` 的长度和文件描述符；
-- [文件打开](examples/tracepoint/open.vnt)：记录打开文件的路径；
-- [缺页异常](examples/tracepoint/fault.vnt)：按进程统计用户态缺页异常；
-- [内核缺页处理](examples/kprobe/file_fault.vnt)：通过 kprobe 统计触发 `filemap_fault` 的进程。
+- [内存追踪](examples/tracepoint/mmap.bs)：记录 `mmap` 的长度和文件描述符；
+- [文件打开](examples/tracepoint/open.bs)：记录打开文件的路径；
+- [缺页异常](examples/tracepoint/fault.bs)：按进程统计用户态缺页异常；
+- [内核缺页处理](examples/kprobe/file_fault.bs)：通过 kprobe 统计触发 `filemap_fault` 的进程。
 
 更多示例见 [`examples/tracepoint/`](examples/tracepoint/) 和 [`examples/kprobe/`](examples/kprobe/)，分类说明见[工具指南](docs/tools-zh.md)。
 

@@ -38,7 +38,7 @@ The first check applies to tracepoints. The second applies to kprobes that need 
 git clone https://github.com/yumosx/bscript.git
 cd bscript
 make
-sudo ./build/bscript examples/tracepoint/open_exit.vnt
+sudo ./build/bscript examples/tracepoint/open_exit.bs
 ```
 
 `bscript` accepts one script path as its argument. It continues tracing until you press `Ctrl-C`, then prints the maps created by the script.
@@ -46,40 +46,48 @@ sudo ./build/bscript examples/tracepoint/open_exit.vnt
 You can also run one of the included examples:
 
 ```shell
-sudo ./build/bscript examples/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.bs
 ```
 
 ## Language basics
 
-### Select an event category
+### Declare probes
 
-Start a script with `#category;`. The category corresponds to a directory under `/sys/kernel/debug/tracing/events/`.
+Declare tracepoints with `probe category:event`. Use `syscall` for system calls. Other categories correspond to directories under `/sys/kernel/debug/tracing/events/`.
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("%s\n", "hello, world");
+}
+
+probe net:net_dev_start_xmit {
+    out("%s\n", "network transmit");
 }
 ```
 
-Use `#syscalls;` for system calls and `#kprobe;` for kprobes. All probes in one script use the same event category.
+Declare kprobes with `kprobe function`:
+
+```c
+kprobe dev_queue_xmit {
+    out("%s\n", comm());
+}
+```
+
+A script-level `#category;` declaration is no longer needed. Tracepoints from different categories and kprobes can be mixed in one script.
 
 ### Hello, World
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%s\n", "start tracing execve");
 }
 
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
 
-- `probe` declares a probe for the named event or kernel function.
+- `probe category:event` declares a tracepoint, while `kprobe function` declares a dynamic kernel probe.
 - `BEGIN` is a special block that runs once when the script starts. Use it for headers or informational messages.
 - `out()` sends event data to user space and formats it. It currently supports `%d` for integers and `%s` for strings, including width and alignment such as `%-18d`.
 
@@ -88,9 +96,7 @@ probe sys_enter_execve {
 Declare variables with `:=`. Reassignment of ordinary variables is not currently supported.
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     a := 4 * 2;
     b := 4 + 2;
     c := 4 - 2;
@@ -105,9 +111,7 @@ Arithmetic operators `+`, `-`, `*`, and `/` are supported, as are the comparison
 ### Conditional statements
 
 ```c
-#syscalls;
-
-probe sys_enter_mmap {
+probe syscall:sys_enter_mmap {
     len := args->len;
 
     if (len > 0) {
@@ -132,9 +136,7 @@ probe sys_enter_mmap {
 Example:
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     out("pid: %d, cpu: %d, comm: %s\n", pid(), cpu(), comm());
 }
 ```
@@ -154,9 +156,7 @@ sudo cat /sys/kernel/debug/tracing/events/syscalls/sys_enter_mmap/format
 Then read its `len` and `fd` fields:
 
 ```c
-#syscalls;
-
-probe sys_enter_mmap {
+probe syscall:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -168,12 +168,10 @@ Field names must match the event's `format` file. Do not copy a field from one e
 
 ### Kprobe arguments and structures
 
-Select kprobes with `#kprobe;`. Access function arguments through `arg0` or `arg1`. Cast a pointer before accessing structure fields.
+Declare a kprobe with `kprobe function`. Access function arguments through `arg0` or `arg1`. Cast a pointer before accessing structure fields.
 
 ```c
-#kprobe;
-
-probe dev_queue_xmit {
+kprobe dev_queue_xmit {
     sk := (sk_buff*) arg0;
     out("comm: %s, len: %d\n", comm(), sk->len);
 }
@@ -186,13 +184,11 @@ bscript uses kernel BTF to resolve structure-field offsets. Kprobes depend on ke
 Maps can be shared by name across probes. Put keys in square brackets and use `:=` to store a value:
 
 ```c
-#syscalls;
-
-probe sys_enter_open {
+probe syscall:sys_enter_open {
     enter[pid()] := args->filename;
 }
 
-probe sys_exit_open {
+probe syscall:sys_exit_open {
     ret := args->ret;
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }
@@ -201,9 +197,7 @@ probe sys_exit_open {
 Use `|> count()` to count events with the same key. The initial count is zero and increases by one for each event:
 
 ```c
-#syscalls;
-
-probe sys_enter_execve {
+probe syscall:sys_enter_execve {
     map[comm()] |> count();
 }
 ```
@@ -239,10 +233,10 @@ See the [project layout guide](docs/project-layout.md) for the directory convent
 
 The repository includes scripts for several subsystems:
 
-- [Memory tracing](examples/tracepoint/mmap.vnt): record `mmap` lengths and file descriptors;
-- [File opens](examples/tracepoint/open.vnt): record opened file paths;
-- [Page faults](examples/tracepoint/fault.vnt): count user-space page faults by process;
-- [Kernel fault handling](examples/kprobe/file_fault.vnt): use a kprobe to count processes entering `filemap_fault`.
+- [Memory tracing](examples/tracepoint/mmap.bs): record `mmap` lengths and file descriptors;
+- [File opens](examples/tracepoint/open.bs): record opened file paths;
+- [Page faults](examples/tracepoint/fault.bs): count user-space page faults by process;
+- [Kernel fault handling](examples/kprobe/file_fault.bs): use a kprobe to count processes entering `filemap_fault`.
 
 See [`examples/tracepoint/`](examples/tracepoint/) and [`examples/kprobe/`](examples/kprobe/) for more examples. Chinese descriptions are available in the [tool guide](docs/tools-zh.md).
 

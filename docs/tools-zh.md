@@ -10,16 +10,16 @@
 make
 ```
 
-将本文示例保存为 `.vnt` 文件，然后运行：
+将本文示例保存为 `.bs` 文件，然后运行：
 
 ```shell
-sudo ./build/bscript path/to/example.vnt
+sudo ./build/bscript path/to/example.bs
 ```
 
 也可以直接运行仓库中的脚本，例如：
 
 ```shell
-sudo ./build/bscript examples/tracepoint/mmap.vnt
+sudo ./build/bscript examples/tracepoint/mmap.bs
 ```
 
 脚本会持续运行，按 `Ctrl-C` 停止。tracepoint 的可用字段取决于当前内核，可通过以下命令检查：
@@ -52,13 +52,11 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 下面的脚本记录发起 `mmap` 的进程、映射长度和文件描述符：
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%-18s %-16s %-14s %-12s\n", "PID", "COMM", "LEN", "FD");
 }
 
-probe sys_enter_mmap {
+probe syscall:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -66,7 +64,7 @@ probe sys_enter_mmap {
 }
 ```
 
-对应脚本：[`examples/tracepoint/mmap.vnt`](../examples/tracepoint/mmap.vnt)。
+对应脚本：[`examples/tracepoint/mmap.bs`](../examples/tracepoint/mmap.bs)。
 
 ### brk：统计堆扩展调用
 
@@ -75,19 +73,17 @@ probe sys_enter_mmap {
 下面的脚本输出调用进程，并按进程名统计调用次数：
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%-18s %-16s\n", "PID", "COMM");
 }
 
-probe sys_enter_brk {
+probe syscall:sys_enter_brk {
     map[comm()] |> count();
     out("%-18d %-16s\n", pid(), comm());
 }
 ```
 
-对应脚本：[`examples/tracepoint/brk.vnt`](../examples/tracepoint/brk.vnt)。
+对应脚本：[`examples/tracepoint/brk.bs`](../examples/tracepoint/brk.bs)。
 
 ### vmscan：观察内存回收
 
@@ -100,19 +96,17 @@ probe sys_enter_brk {
 下面的脚本记录发生用户态缺页异常的进程，并按进程名计数：
 
 ```c
-#exceptions;
-
 BEGIN {
     out("%-18s %-16s\n", "PID", "COMM");
 }
 
-probe page_fault_user {
+probe exceptions:page_fault_user {
     map[comm()] |> count();
     out("%-18d %-16s\n", pid(), comm());
 }
 ```
 
-对应脚本：[`examples/tracepoint/fault.vnt`](../examples/tracepoint/fault.vnt)。
+对应脚本：[`examples/tracepoint/fault.bs`](../examples/tracepoint/fault.bs)。
 
 ## 文件系统
 
@@ -121,30 +115,26 @@ probe page_fault_user {
 `ext4_da_write_begin` 是 ext4 开始延迟分配写入时触发的 tracepoint。下面的示例读取其中的 `len` 字段：
 
 ```c
-#ext4;
-
 BEGIN {
     out("%-18s %-16s %-14s\n", "PID", "COMM", "LEN");
 }
 
-probe ext4_da_write_begin {
+probe ext4:ext4_da_write_begin {
     len := args->len;
     out("%-18d %-16s %-14d\n", pid(), comm(), len);
 }
 ```
 
-对应脚本：[`examples/tracepoint/ext.vnt`](../examples/tracepoint/ext.vnt)。
+对应脚本：[`examples/tracepoint/ext.bs`](../examples/tracepoint/ext.bs)。
 
 ### sys_enter_open：记录打开的文件
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%-18s %-16s %s\n", "PID", "COMM", "FILE");
 }
 
-probe sys_enter_open {
+probe syscall:sys_enter_open {
     filename := args->filename;
     out("%-18d %-16s %s\n", pid(), comm(), filename);
 }
@@ -152,16 +142,14 @@ probe sys_enter_open {
 
 `open(2)` 与 `openat(2)` 是不同的系统调用。如果还需要追踪 `openat(2)`，请检查其 `format` 文件并使用对应的字段。
 
-对应脚本：[`examples/tracepoint/open.vnt`](../examples/tracepoint/open.vnt)。
+对应脚本：[`examples/tracepoint/open.bs`](../examples/tracepoint/open.bs)。
 
 ### sys_enter_sync：记录数据同步调用
 
 `sync(2)` 将修改过的文件系统数据写回磁盘。下面的脚本记录调用该接口的进程：
 
 ```c
-#syscalls;
-
-probe sys_enter_sync {
+probe syscall:sys_enter_sync {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
@@ -171,13 +159,11 @@ probe sys_enter_sync {
 `sys_enter_read` 的 tracepoint 参数包含文件描述符，但不直接包含文件路径。下面的示例读取 `fd`：
 
 ```c
-#syscalls;
-
 BEGIN {
     out("%-18s %-16s %-8s\n", "PID", "COMM", "FD");
 }
 
-probe sys_enter_read {
+probe syscall:sys_enter_read {
     fd := args->fd;
     out("%-18d %-16s %-8d\n", pid(), comm(), fd);
 }
@@ -195,31 +181,27 @@ probe sys_enter_read {
 `net_dev_start_xmit` tracepoint 在网络设备开始发送数据包时触发。下面的脚本按进程名统计事件：
 
 ```c
-#net;
-
 BEGIN {
     out("%s\n", "Tracing net_dev_start_xmit. Press Ctrl-C to stop.");
 }
 
-probe net_dev_start_xmit {
+probe net:net_dev_start_xmit {
     map[comm()] |> count();
 }
 ```
 
-对应脚本：[`examples/tracepoint/net_dev.vnt`](../examples/tracepoint/net_dev.vnt)。
+对应脚本：[`examples/tracepoint/net_dev.bs`](../examples/tracepoint/net_dev.bs)。
 
 ### consume_skb 与 kfree_skb：观察 skb 释放
 
 `consume_skb` 和 `kfree_skb` 可用于观察 socket buffer（skb）的释放。下面的脚本按进程名统计 `consume_skb` 事件：
 
 ```c
-#skb;
-
 BEGIN {
     out("%s\n", "Tracing consume_skb. Press Ctrl-C to stop.");
 }
 
-probe consume_skb {
+probe skb:consume_skb {
     map[comm()] |> count();
 }
 ```
@@ -227,16 +209,14 @@ probe consume_skb {
 统计 `kfree_skb` 时只需更换探针名称：
 
 ```c
-#skb;
-
-probe kfree_skb {
+probe skb:kfree_skb {
     map[comm()] |> count();
 }
 ```
 
 这些事件只能说明 skb 被释放，不能单独据此判断数据包异常丢失。分析丢包时还需要结合释放原因、协议栈路径和其他网络指标。
 
-对应脚本：[`examples/tracepoint/consume_skb.vnt`](../examples/tracepoint/consume_skb.vnt)。
+对应脚本：[`examples/tracepoint/consume_skb.bs`](../examples/tracepoint/consume_skb.bs)。
 
 ## 安全与审计
 
@@ -245,9 +225,7 @@ probe kfree_skb {
 下面的脚本记录调用 `renameat2(2)` 的进程和原路径，可用于观察文件重命名行为：
 
 ```c
-#syscalls;
-
-probe sys_enter_renameat2 {
+probe syscall:sys_enter_renameat2 {
     oldname := args->oldname;
     out("pid: %d, comm: %s, oldname: %s\n", pid(), comm(), oldname);
 }
@@ -255,4 +233,4 @@ probe sys_enter_renameat2 {
 
 该脚本记录的是系统调用入口，不代表重命名已经成功。如需确认结果，还应同时追踪对应的退出事件并检查返回值。
 
-对应脚本：[`examples/tracepoint/rname_ex.vnt`](../examples/tracepoint/rname_ex.vnt)。
+对应脚本：[`examples/tracepoint/rname_ex.bs`](../examples/tracepoint/rname_ex.bs)。

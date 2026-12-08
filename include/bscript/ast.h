@@ -1,7 +1,7 @@
 #ifndef AST_H
 #define AST_H
 
-#include "insn.h"
+#include "op.h"
 #include <stdbool.h>
 #include <unistd.h>
 

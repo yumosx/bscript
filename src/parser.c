@@ -387,12 +387,17 @@ node_t *parse_block_stmts(parser_t *p) {
 
   advance(p);
 
+  if (current(p, TOKEN_RIGHT_BRACE)) {
+    advance(p);
+    return NULL;
+  }
+
   n = parse_expr(p, LOWEST);
   head = n;
 
   advance(p);
 
-  while (!expect(p, TOKEN_RIGHT_BRACE) && !expect(p, TOKEN_EOF)) {
+  while (!current(p, TOKEN_RIGHT_BRACE) && !current(p, TOKEN_EOF)) {
     node_t *stmts = parse_expr(p, LOWEST);
 
     if (stmts != NULL) {
@@ -405,109 +410,87 @@ node_t *parse_block_stmts(parser_t *p) {
   return head;
 }
 
-node_t *parse_probe(parser_t *parser, char *event) {
-  char *name;
-  int flag = 0;
-  node_t *stmts, *pred;
+static node_t *parse_tracepoint(parser_t *parser) {
+  char *category, *event, *name;
+  size_t name_len;
+  node_t *stmts;
 
-  if (!expect_next_token(parser, TOKEN_IDENT)) {
-    return NULL;
-  }
+  if (!expect_next_token(parser, TOKEN_IDENT))
+    bad_token(parser, TOKEN_IDENT, true);
+  category = vstreq(parser->this_tok->literal, "syscall")
+                 ? vstr("syscalls")
+                 : vstr(parser->this_tok->literal);
 
-  name = strdup(parser->this_tok->literal);
+  if (!expect_next_token(parser, TOKEN_COLON))
+    bad_token(parser, TOKEN_COLON, true);
+  if (!expect_next_token(parser, TOKEN_IDENT))
+    bad_token(parser, TOKEN_IDENT, true);
+  event = parser->this_tok->literal;
 
-  if (!vstreq("kprobe", event) && event) {
-    flag = 1;
-    char *str = calloc(100, sizeof(char));
-    snprintf(str, 100, "%s/%s", event, name);
-    free(name);
-    name = str;
-  }
+  name_len = strlen(category) + strlen(event) + 2;
+  name = vmalloc(name_len);
+  snprintf(name, name_len, "%s/%s", category, event);
+  free(category);
 
-  advance(parser);
-
-  if (parser->this_tok->type == TOKEN_SLASH) {
-    advance(parser);
-    pred = parse_expr(parser, LOWEST);
-    advance(parser);
-    advance(parser);
-  }
-
+  if (!expect_next_token(parser, TOKEN_LEFT_BRACE))
+    bad_token(parser, TOKEN_LEFT_BRACE, true);
   stmts = parse_block_stmts(parser);
-
-  if (!flag) {
-    return node_kprobe_new(name, stmts);
-  }
 
   return node_probe_new(name, stmts);
 }
 
-node_t *parse_script(parser_t *parser, char *event) {
+static node_t *parse_kprobe(parser_t *parser) {
   char *name;
   node_t *stmts;
 
-  name = parser->this_tok->literal;
+  if (!expect_next_token(parser, TOKEN_IDENT))
+    bad_token(parser, TOKEN_IDENT, true);
+  name = vstr(parser->this_tok->literal);
 
-  if (current(parser, TOKEN_BEGIN) || current(parser, TOKEN_END)) {
-    name = strdup(name);
-    advance(parser);
+  if (!expect_next_token(parser, TOKEN_LEFT_BRACE))
+    bad_token(parser, TOKEN_LEFT_BRACE, true);
+  stmts = parse_block_stmts(parser);
 
-    stmts = parse_block_stmts(parser);
-    advance(parser);
+  return node_kprobe_new(name, stmts);
+}
 
-    return node_test_new(name, stmts);
-  }
+static node_t *parse_special_block(parser_t *parser) {
+  char *name;
+  node_t *stmts;
 
-  if (current(parser, TOKEN_PROBE)) {
-    stmts = parse_probe(parser, event);
-    advance(parser);
-    return stmts;
-  }
+  name = vstr(parser->this_tok->literal);
+  advance(parser);
+  stmts = parse_block_stmts(parser);
+
+  return node_test_new(name, stmts);
+}
+
+static node_t *parse_script(parser_t *parser) {
+  if (current(parser, TOKEN_BEGIN) || current(parser, TOKEN_END))
+    return parse_special_block(parser);
+  if (current(parser, TOKEN_PROBE))
+    return parse_tracepoint(parser);
+  if (current(parser, TOKEN_KPROBE))
+    return parse_kprobe(parser);
 
   return NULL;
 }
 
-char *parse_event(parser_t *parser) {
-  if (!current(parser, TOKEN_HASH)) {
-    bad_token(parser, TOKEN_HASH, false);
-    return NULL;
-  }
-
-  char *name;
-
-  if (!expect_next_token(parser, TOKEN_IDENT)) {
-    bad_token(parser, TOKEN_IDENT, true);
-    return NULL;
-  }
-
-  name = strdup(parser->this_tok->literal);
-
-  if (!expect_next_token(parser, TOKEN_SEMICOLON)) {
-    bad_token(parser, TOKEN_SEMICOLON, true);
-    return NULL;
-  }
-
-  return name;
-}
-
 node_t *parse_program(parser_t *parser) {
-  char *name;
-  node_t *head, *node;
+  node_t *head, *node, *script;
 
-  name = parse_event(parser);
-  advance(parser);
+  head = parse_script(parser);
+  if (!head)
+    verror("Parsing error: expected probe, kprobe, BEGIN, or END");
 
-  node = parse_script(parser, name);
+  node = head;
+  while (!current(parser, TOKEN_EOF)) {
+    script = parse_script(parser);
+    if (!script)
+      verror("Parsing error: expected probe, kprobe, BEGIN, or END");
 
-  head = node;
-  head->name = name;
-
-  while (parser->next_tok->type != TOKEN_EOF) {
-    node_t *script = parse_script(parser, name);
-    if (script) {
-      node->next = script;
-      node = node->next;
-    }
+    node->next = script;
+    node = script;
   }
 
   free_parser(parser);

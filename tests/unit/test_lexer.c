@@ -225,12 +225,21 @@ void test_two_char_tokens(test_suite_t* suite) {
 }
 
 void test_keywords(test_suite_t* suite) {
-    lexer_t *lexer = lexer_init("probe");
+    lexer_t *    lexer = lexer_init("probe");
     token_t *token = lexer_next_token(lexer);
     
     ASSERT_EQ(TOKEN_PROBE, token->type);
     ASSERT_STR_EQ("probe", token->literal);
     
+    token_destroy(token);
+    lexer_destroy(lexer);
+
+    lexer = lexer_init("kprobe");
+    token = lexer_next_token(lexer);
+
+    ASSERT_EQ(TOKEN_KPROBE, token->type);
+    ASSERT_STR_EQ("kprobe", token->literal);
+
     token_destroy(token);
     lexer_destroy(lexer);
 

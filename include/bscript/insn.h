@@ -24,31 +24,7 @@ typedef enum extract {
   EXTRACT_OP_DIV_1G,
 } extract_op_t;
 
-typedef enum op_t {
-  OP_ILLEGAL,
-  OP_ADD,
-  OP_SUB,
-  OP_MUL,
-  OP_DIV,
-  OP_OR,
-  OP_AND,
-  OP_LSH,
-  OP_RSH,
-  OP_NEG,
-  OP_MOD,
-  OP_XOR,
-  OP_MOV,
-  OP_EQ,
-  OP_GT,
-  OP_GE,
-  OP_LT,
-  OP_LE,
-  OP_NE,
-  OP_JSGT,
-  OP_JA,
-  OP_PIPE,
-  OP_ACCESS,
-} op_t;
+#include "op.h"
 
 #define MOV(_dst, _src) INSN(BPF_ALU64 | BPF_MOV | BPF_X, _dst, _src, 0, 0)
 #define MOV32_IMM(_dst, _imm) INSN(BPF_ALU | BPF_MOV | BPF_K, _dst, 0, 0, _imm)
