@@ -4,7 +4,7 @@
 语法与语法树约定见 [parser-grammar.md](parser-grammar.md)，目录职责见
 [项目结构](project-layout.md)。
 
-当前状态：第 1～4 步与第 8～10 步的大部分已实现，代码在 `src/sema.c`
+当前状态：全部规划项已实现，代码在 `src/sema.c`
 （上下文与诊断）、`src/sema_check.c`（AST 遍历检查），公共接口为
 `include/bscript/sema.h`。测试见 `tests/unit/test_sema.c`。
 
@@ -22,10 +22,17 @@
   编译单元，测试无需链接内核读取代码。
 - 字段解析结果带 `offset/size/is_signed`，供后续 IR 使用。
 
-尚未接入的部分：
+`out()` 记录布局与资源约束也已实现：
 
-- `out()` 记录布局表 `records` 尚未生成，目前只做格式串类型检查。
-- 栈预算、map 尺寸上限等资源约束未实现。
+- 每个合法的 `out()`/`printf()` 调用生成一条 `sema_record`，字段按参数
+  顺序记录偏移、8 字节对齐后的存储尺寸与转换符，供后端打包 perf event
+  与用户态解码；`sema_find_record()` 按调用节点查询。
+- 单 probe eBPF 栈预算 512 字节（局部变量加记录，保守估计）。
+- 字符串字面量上限 512 字节，map value 上限 512 字节，array map 要求
+  int key。
+
+至此本文档的规划项已全部实现，语义分析阶段完成。下一阶段是 IR 与
+代码生成。
 
 ## 目标与边界
 
@@ -59,6 +66,7 @@ sema_ctx
 │   └── sema_symbol { name, kind, type, map, pos, used }
 ├── maps       : sema_map*[]           声明顺序的全局 map 表
 │   └── sema_map { name, kind, key, value, pos, used }
+├── records    : sema_record[]         out() 调用的记录布局
 ├── diags      : sema_diag[]           { severity, category, pos, message }
 └── error_count                        含错误时停止编译
 ```
@@ -71,7 +79,7 @@ sema_ctx
 - `sema_type` 包含类型类别与语义尺寸，不包含栈地址或寄存器。
 - 类型的 `pointee` 由持有方释放；`sema_record_type()` 接管传入类型的
   所有权，符号自身的类型通过 `sema_type_copy()` 复制入表。
-- `probes` 与 `records` 两张表待后续阶段补充。
+- `probes` 表（traceid、format 字段缓存）待后端需要时补充。
 - `kernel_types` 为可注入的内核类型提供者，见 `include/bscript/kernel_types.h`。
 
 ## 一、类型系统契约
@@ -231,8 +239,8 @@ map lat: int[int] @array;   // 数组映射，key 必须是 int
 2. 表达式与内置函数：签名表、算术与比较规则、声明与赋值。【已完成】
 3. map 与方法：显式声明语法、声明表、key/value 一致性、方法表。【已完成】
 4. 语境类型：`args->field`（可注入 format 源）、kprobe cast 与 BTF。【已完成】
-5. `out()` 格式串与记录布局：格式串检查已完成，记录布局待做。
-6. 资源与常量约束：unroll、字符串上限、栈预算。
+5. `out()` 格式串与记录布局。【已完成】
+6. 资源与常量约束：unroll、字符串上限、栈预算。【已完成】
 
 每一步配套单元测试。符号与类型为纯逻辑可直接测；tracefs 与 BTF 部分
 使用模拟数据源，避免依赖运行机器的内核。
