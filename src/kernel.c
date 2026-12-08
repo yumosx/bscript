@@ -331,6 +331,8 @@ int bpf_read_field(field_t *field) {
 
     if (!(type_s && offs_s && size_s && sign_s)) {
       log_error("invalid tracepoint format field\n");
+      fclose(fmt);
+      return -EINVAL;
     }
 
     type_s += sizeof("field:");
@@ -342,20 +344,18 @@ int bpf_read_field(field_t *field) {
     size = strtoul(size_s, NULL, 0);
     sign = strtoul(sign_s, NULL, 0);
 
-    if (!type_s) {
-      log_error("tracepoint field type not found\n");
-    }
-
     tname = rindex(type_s, ' ');
     *tname++ = '\0';
 
     if (!strcmp(tname, field->field)) {
       field->offs = offs;
       field->type = get_filed_type(type_s, size, sign);
+      fclose(fmt);
       return 0;
     }
   }
 
+  fclose(fmt);
   return 0;
 }
 
@@ -419,6 +419,7 @@ int bpf_get_probe_id(char *name) {
     return 1;
   }
 
+  fclose(fp);
   free(buffer);
   return number;
 }
@@ -685,15 +686,15 @@ static int btf_add_type_idx_entry(btf_t *btf, __u32 type_off) {
 
 static int btf_parse_type_sec(btf_t *btf) {
   struct btf_header *hdr = btf->hdr;
-  void *next_type = btf->types_data;
-  void *end_type = next_type + hdr->type_len;
+  char *next_type = btf->types_data;
+  char *end_type = next_type + hdr->type_len;
   int err, type_size;
 
   while (next_type + sizeof(struct btf_type) <= end_type) {
     if (btf->swapped_endian)
-      btf_bswap_type_base(next_type);
+      btf_bswap_type_base((struct btf_type *)next_type);
 
-    type_size = btf_typeARRAY_SIZE(next_type);
+    type_size = btf_typeARRAY_SIZE((struct btf_type *)next_type);
     if (type_size < 0)
       return type_size;
     if (next_type + type_size > end_type) {
@@ -701,10 +702,11 @@ static int btf_parse_type_sec(btf_t *btf) {
       return -EINVAL;
     }
 
-    if (btf->swapped_endian && btf_bswap_type_rest(next_type))
+    if (btf->swapped_endian &&
+        btf_bswap_type_rest((struct btf_type *)next_type))
       return -EINVAL;
 
-    err = btf_add_type_idx_entry(btf, next_type - btf->types_data);
+    err = btf_add_type_idx_entry(btf, next_type - (char *)btf->types_data);
     if (err)
       return err;
 
@@ -779,8 +781,10 @@ static btf_t *btf_new(const void *data, __u32 size, btf_t *base_btf) {
   if (err)
     goto done;
 
-  btf->strs_data = btf->raw_data + btf->hdr->hdr_len + btf->hdr->str_off;
-  btf->types_data = btf->raw_data + btf->hdr->hdr_len + btf->hdr->type_off;
+  btf->strs_data =
+      (char *)btf->raw_data + btf->hdr->hdr_len + btf->hdr->str_off;
+  btf->types_data =
+      (char *)btf->raw_data + btf->hdr->hdr_len + btf->hdr->type_off;
 
   err = btf_parse_str_sec(btf);
   err = err ?: btf_parse_type_sec(btf);
@@ -865,6 +869,9 @@ static btf_t *btf_parse(const char *path) {
 
   if (err != -EPROTO)
     return error_pointer(err);
+
+  /* No kernel BTF to fall back on. */
+  return NULL;
 }
 
 static struct btf_t *btf_parse_vmlinux(const char *path) {
@@ -894,6 +901,8 @@ btf_t *btf_load_vmlinux() {
     log_debug("loaded kernel BTF from '%s'\n", sysfs_btf_path);
     return btf;
   }
+
+  return NULL;
 }
 
 struct btf_type *btf_type_by_id(const btf_t *btf, __u32 type_id) {
@@ -902,7 +911,8 @@ struct btf_type *btf_type_by_id(const btf_t *btf, __u32 type_id) {
   if (type_id < btf->start_id)
     return btf_type_by_id(btf->base_btf, type_id);
 
-  return btf->types_data + btf->type_offs[type_id - btf->start_id];
+  return (struct btf_type *)((char *)btf->types_data +
+                             btf->type_offs[type_id - btf->start_id]);
 }
 
 const struct btf_type *btf__type_by_id(const btf_t *btf, __u32 type_id) {
@@ -920,7 +930,7 @@ const char *btf__str_by_offset(const btf_t *btf, __u32 offset) {
   if (offset < btf->start_str_off) {
     return btf__str_by_offset(btf->base_btf, offset);
   } else if (offset - btf->start_str_off < btf->hdr->str_len) {
-    return btf_strs_data(btf) + (offset - btf->start_str_off);
+    return (const char *)btf_strs_data(btf) + (offset - btf->start_str_off);
   } else {
     return errno = EINVAL, NULL;
   }
