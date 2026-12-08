@@ -13,7 +13,7 @@
 | `tests/include/` | 仅供测试使用的头文件 |
 | `examples/tracepoint/` | tracepoint 示例脚本 |
 | `examples/kprobe/` | kprobe 示例脚本 |
-| `docs/` | 使用指南与项目文档；[parser-grammar.md](parser-grammar.md) 描述语法、语法树约定与错误模型，[semantic-analysis.md](semantic-analysis.md) 描述语义分析的类型契约与检查点 |
+| `docs/` | 使用指南与项目文档；[parser-grammar.md](parser-grammar.md) 描述语法、语法树约定与错误模型，[semantic-analysis.md](semantic-analysis.md) 描述语义分析的类型契约与检查点，[ir-design.md](ir-design.md) 描述中间表示、寄存器与栈分配及 eBPF 数据结构 |
 | `build/` | 编译器、目标文件、依赖文件和测试程序 |
 | `.github/workflows/` | 持续集成配置 |
 
@@ -33,8 +33,8 @@
 旧的语义分析与中间表示已删除（`semantic`、`symbol_table`、`builtins`、
 `ir`、`codegen`）。新的语义分析见 `sema` 模块与
 [semantic-analysis.md](semantic-analysis.md)。`main` 目前运行前端与语义
-分析并输出 `文件:行:列` 诊断；中间表示与代码生成仍未实现，不生成 eBPF
-程序。
+分析并输出 `文件:行:列` 诊断；中间表示与代码生成仍未实现，其方案见 [ir-design.md](ir-design.md)，不生成
+eBPF 程序。
 
 ## 命名与依赖约定
 
