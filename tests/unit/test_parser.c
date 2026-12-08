@@ -3,6 +3,7 @@
 
 #include "lexer.h"
 #include "parser.h"
+#include "sema.h"
 #include "test_framework.h"
 
 /*
@@ -64,7 +65,7 @@ void test_probe_category_is_verbatim(test_suite_t *suite) {
 void test_map_declaration(test_suite_t *suite) {
   node_t *head = parse_source("map enter: str[int];"
                               "map curfreq: int[int] @array;"
-                              "probe p:e { enter[pid()] := args->filename; }");
+                              "probe p:e { enter[pid()] = args->filename; }");
   node_t *node = head;
 
   ASSERT_NOT_NULL(node);
@@ -86,9 +87,10 @@ void test_map_declaration(test_suite_t *suite) {
 
   node = node->next;
   ASSERT_EQ(NODE_PROBE, node->type);
-  ASSERT_EQ(NODE_DEC, node->probe.stmts->type);
-  ASSERT_EQ(NODE_MAP, node->probe.stmts->dec.var->type);
-  ASSERT_STR_EQ("enter", node->probe.stmts->dec.var->name);
+  /* A map is declared at top level, so storing into it is an assignment. */
+  ASSERT_EQ(NODE_ASSIGN, node->probe.stmts->type);
+  ASSERT_EQ(NODE_MAP, node->probe.stmts->assign.lval->type);
+  ASSERT_STR_EQ("enter", node->probe.stmts->assign.lval->name);
   ASSERT_NULL(node->next);
 
   free_node_list(head);
@@ -315,14 +317,29 @@ void test_map_method_keeps_other_statements(test_suite_t *suite) {
 }
 
 void test_map_store(test_suite_t *suite) {
-  node_t *head = parse_source("probe p:e { enter[pid()] := args->filename; }");
-  node_t *dec = head->probe.stmts;
+  node_t *head = parse_source("probe p:e { enter[pid()] = args->filename; }");
+  node_t *assign = head->probe.stmts;
 
-  ASSERT_EQ(NODE_DEC, dec->type);
-  ASSERT_EQ(NODE_MAP, dec->dec.var->type);
-  ASSERT_STR_EQ("enter", dec->dec.var->name);
-  ASSERT_STR_EQ("pid", dec->dec.var->map.args->name);
-  ASSERT_EQ(OP_ACCESS, dec->dec.expr->expr.opcode);
+  ASSERT_EQ(NODE_ASSIGN, assign->type);
+  ASSERT_EQ(NODE_MAP, assign->assign.lval->type);
+  ASSERT_STR_EQ("enter", assign->assign.lval->name);
+  ASSERT_STR_EQ("pid", assign->assign.lval->map.args->name);
+  ASSERT_EQ(OP_ACCESS, assign->assign.expr->expr.opcode);
+  free_node_list(head);
+}
+
+/* `:=` declares a name; a map already has one, so it is rejected. */
+void test_map_declare_operator_rejected(test_suite_t *suite) {
+  node_t *head = parse_source("map m: int[int];\nprobe p:e { m[1] := 2; }");
+  sema_ctx *ctx = sema_ctx_create();
+
+  sema_analyze(ctx, head);
+  ASSERT_TRUE(ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(ctx->diags[0].message, "already declared at top level") !=
+              NULL);
+  ASSERT_TRUE(strstr(ctx->diags[0].message, "use '='") != NULL);
+
+  sema_ctx_destroy(ctx);
   free_node_list(head);
 }
 
@@ -614,6 +631,7 @@ TEST_SUITE(parser_tests) {
   TEST_CASE(map_method_without_spaces);
   TEST_CASE(map_method_keeps_other_statements);
   TEST_CASE(map_store);
+  TEST_CASE(map_declare_operator_rejected);
   TEST_CASE(map_lookup_argument);
   TEST_CASE(call_arguments);
   TEST_CASE(nested_call_arguments);

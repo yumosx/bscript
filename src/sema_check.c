@@ -807,32 +807,20 @@ static void analyze_declaration(analyzer *a, const node_t *decl) {
   sema_type value = analyze_expr(a, decl->dec.expr);
   sema_symbol *symbol;
 
+  /*
+   * `:=` introduces a name; a map already got its name from the top-level
+   * `map` declaration, so there is nothing left to declare. Storing into it is
+   * an assignment.
+   */
   if (target->type == NODE_MAP) {
-    sema_map *map = sema_find_map(a->ctx, target->name);
-    sema_type key_type;
-
-    /* Checked before the read so the message names the real problem. */
-    if (map && map->aggregation != SEMA_AGG_NONE) {
-      error(a, target->pos,
-            "map '%s' is filled by an aggregation and cannot be assigned",
-            map->name);
-      return;
-    }
-
-    analyze_map_ref(a, target);
-    if (!map)
-      return;
-
-    key_type = map->value;
-    if (value.kind != SEMA_TYPE_ERROR && value.kind != key_type.kind) {
-      error(a, decl->dec.expr->pos, "map '%s' holds %s values, cannot store %s",
-            map->name, sema_type_name(&map->value), sema_type_name(&value));
-    }
+    error(a, target->pos,
+          "map '%s' is already declared at top level; use '=' to store a value",
+          target->name);
     return;
   }
 
   if (target->type != NODE_VAR) {
-    error(a, target->pos, "a declaration target must be a variable or map");
+    error(a, target->pos, "a declaration target must be a variable");
     return;
   }
 

@@ -97,7 +97,7 @@ probe syscalls:sys_enter_execve {
 
 ### 变量与运算符
 
-使用 `:=` 声明变量。当前版本不支持给普通变量重新赋值。
+`:=` 用于声明变量，`=` 用于给已存在的变量赋值。同一次探针里重复声明同名变量会报错。
 
 ```c
 probe syscalls:sys_enter_execve {
@@ -185,11 +185,12 @@ bscript 使用内核 BTF 获取结构体字段偏移。kprobe 依赖内核函数
 
 ## BPF map
 
-map 可以按名称在多个探针之间共享。键放在方括号中，使用 `:=` 保存值：
+map 可以按名称在多个探针之间共享。map 已经由顶层的 `map` 语句声明过，所以向它写值
+是赋值，使用 `=`：
 
 ```c
 probe syscalls:sys_enter_open {
-    enter[pid()] := args->filename;
+    enter[pid()] = args->filename;
 }
 
 probe syscalls:sys_exit_open {

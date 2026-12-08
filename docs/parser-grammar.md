@@ -15,7 +15,7 @@ item        := "probe" IDENT ":" IDENT block
 block       := "{" statement* "}"
 statement   := "if" "(" expression ")" block ("else" (block | statement))?
              | "unroll" INT block
-             | lvalue ":=" (cast | expression) ";"
+             | IDENT ":=" (cast | expression) ";"
              | lvalue "=" expression ";"
              | expression ";"
 cast        := "(" IDENT "*" ")" IDENT
@@ -26,6 +26,12 @@ expression  := INT | STRING | IDENT | expression "(" arguments ")"
              | expression infix expression
 arguments   := (expression ("," expression)*)?
 ```
+
+`:=` 只用于声明变量：它的左侧必须是标识符。map 的名字来自顶层
+`map 名称: 值类型[键类型];`，因此向 map 写值是赋值，用 `=`；对 map 用 `:=`
+会得到「already declared at top level; use '='」的诊断。`=` 的左侧可以是变量
+（必须已用 `:=` 声明）或 map 下标。解析器两种写法都接受，区分放在语义分析，
+这样报错能带上脚本位置。
 
 `probe 类别:事件` 的类别名与事件名按脚本原文拼成 `类别/事件`，解析器不做任何改名、补全或别名替换。该字符串随后被直接当作 `/sys/kernel/debug/tracing/events/<名>/id` 和 `.../format` 的路径，因此脚本必须写内核里真实存在的目录名。系统调用的目录是 `syscalls`（复数），写成 `syscall` 会得到 `syscall/...` 并在打开路径时失败。
 

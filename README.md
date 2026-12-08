@@ -97,7 +97,8 @@ probe syscalls:sys_enter_execve {
 
 ### Variables and operators
 
-Declare variables with `:=`. Reassignment of ordinary variables is not currently supported.
+`:=` declares a variable, `=` assigns to one that already exists. Declaring the
+same name twice in one probe is an error.
 
 ```c
 probe syscalls:sys_enter_execve {
@@ -185,11 +186,13 @@ bscript uses kernel BTF to resolve structure-field offsets. Kprobes depend on ke
 
 ## BPF maps
 
-Maps can be shared by name across probes. Put keys in square brackets and use `:=` to store a value:
+Maps can be shared by name across probes. A map is already declared by its
+top-level `map` line, so storing into it is an assignment with `=`, not a
+declaration:
 
 ```c
 probe syscalls:sys_enter_open {
-    enter[pid()] := args->filename;
+    enter[pid()] = args->filename;
 }
 
 probe syscalls:sys_exit_open {

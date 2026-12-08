@@ -5,7 +5,7 @@ BEGIN{
 }
 
 probe syscalls:sys_enter_open {
-    enter[pid()] := args->filename;
+    enter[pid()] = args->filename;
 }
 
 probe syscalls:sys_exit_open {

@@ -357,10 +357,11 @@ static const script_case_t script_cases[] = {
 
     {"map_declaration_shared",
      "map enter: str[int];\n"
-     "probe a:b { enter[pid()] := args->filename; }\n"
+     "probe a:b { enter[pid()] = args->filename; }\n"
      "probe c:d { out(\"%s\", enter[pid()]); }",
      "(map-decl $enter hash int str) "
-     "(probe \"a/b\" (decl (map $enter (call pid)) (access $args $filename))) "
+     "(probe \"a/b\" (assign (map $enter (call pid)) (access $args "
+     "$filename))) "
      "(probe \"c/d\" (call out \"%s\" (map $enter (call pid))))"},
 
     {"probe_only", "probe net:net_dev_start_xmit { }",
@@ -442,11 +443,12 @@ static const script_case_t script_cases[] = {
     {"nested_calls", "probe p:e { out(\"%d\", pid() + tid()); }",
      "(probe \"p/e\" (call out \"%d\" (add (call pid) (call tid))))"},
 
-    {"map_store", "probe p:e { enter[pid()] := args->filename; }",
-     "(probe \"p/e\" (decl (map $enter (call pid)) (access $args $filename)))"},
+    {"map_store", "probe p:e { enter[pid()] = args->filename; }",
+     "(probe \"p/e\" (assign (map $enter (call pid)) (access $args "
+     "$filename)))"},
 
-    {"map_store_literal_key", "probe p:e { m[1] := 2; }",
-     "(probe \"p/e\" (decl (map $m 1) 2))"},
+    {"map_store_literal_key", "probe p:e { m[1] = 2; }",
+     "(probe \"p/e\" (assign (map $m 1) 2))"},
 
     {"map_lookup_argument", "probe p:e { out(\"%s\", enter[pid()]); }",
      "(probe \"p/e\" (call out \"%s\" (map $enter (call pid))))"},
@@ -509,11 +511,12 @@ static const script_case_t script_cases[] = {
      "(probe \"p/e\" (call out \"\"))"},
 
     {"multi_probe_map_sharing",
-     "probe syscalls:sys_enter_open {\n  enter[pid()] := "
+     "probe syscalls:sys_enter_open {\n  enter[pid()] = "
      "args->filename;\n}\nprobe syscalls:sys_exit_open {\n  ret := args->ret;\n"
      "  out(\"%d %s\", ret, enter[pid()]);\n}",
-     "(probe \"syscalls/sys_enter_open\" (decl (map $enter (call pid)) (access "
-     "$args $filename))) (probe \"syscalls/sys_exit_open\" (decl $ret (access "
+     "(probe \"syscalls/sys_enter_open\" (assign (map $enter (call pid)) "
+     "(access $args $filename))) (probe \"syscalls/sys_exit_open\" (decl $ret "
+     "(access "
      "$args $ret)) (call out \"%d %s\" $ret (map $enter (call pid))))"},
 };
 
@@ -762,7 +765,7 @@ void test_truncated_input(test_suite_t *suite) {
   static const char *source =
       "BEGIN { out(\"begin\"); }\n"
       "probe syscalls:sys_enter_open {\n"
-      "  enter[pid()] := args->filename;\n"
+      "  enter[pid()] = args->filename;\n"
       "  if (pid() > 0) { out(\"%d %s\", pid(), comm()); }\n"
       "  map[comm()].count();\n"
       "}\n"

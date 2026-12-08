@@ -275,7 +275,7 @@ void test_out_requires_literal(test_suite_t *suite) {
 
 void test_map_declaration_and_use(test_suite_t *suite) {
   result r = analyze("map enter: str[int];\n"
-                     "probe p:e { enter[pid()] := comm(); }");
+                     "probe p:e { enter[pid()] = comm(); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
   ASSERT_EQ(1, r.ctx->map_count);
@@ -285,7 +285,7 @@ void test_map_declaration_and_use(test_suite_t *suite) {
 }
 
 void test_undeclared_map(test_suite_t *suite) {
-  result r = analyze("probe p:e { enter[pid()] := comm(); }");
+  result r = analyze("probe p:e { enter[pid()] = comm(); }");
 
   ASSERT_TRUE(r.ctx->error_count >= 1);
   ASSERT_TRUE(strstr(first_message(r), "not declared") != NULL);
@@ -294,7 +294,7 @@ void test_undeclared_map(test_suite_t *suite) {
 
 void test_map_key_type(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
-                     "probe p:e { m[comm()] := 1; }");
+                     "probe p:e { m[comm()] = 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "key must be int, got str") != NULL);
@@ -303,7 +303,7 @@ void test_map_key_type(test_suite_t *suite) {
 
 void test_map_value_type(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
-                     "probe p:e { m[pid()] := comm(); }");
+                     "probe p:e { m[pid()] = comm(); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "cannot store str") != NULL);
@@ -312,7 +312,7 @@ void test_map_value_type(test_suite_t *suite) {
 
 void test_map_shared_between_probes(test_suite_t *suite) {
   result r = analyze("map enter: str[int];\n"
-                     "probe p:e { enter[pid()] := comm(); }\n"
+                     "probe p:e { enter[pid()] = comm(); }\n"
                      "probe q:f { out(\"%s\", enter[pid()]); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
@@ -366,7 +366,7 @@ void test_map_hist_cannot_be_read(test_suite_t *suite) {
 
 void test_map_hist_cannot_be_assigned(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
-                     "probe p:e { m[pid()].hist(); m[pid()] := 1; }");
+                     "probe p:e { m[pid()].hist(); m[pid()] = 1; }");
 
   ASSERT_TRUE(r.ctx->error_count >= 1);
   ASSERT_TRUE(strstr(first_message(r), "cannot be assigned") != NULL);
@@ -394,7 +394,7 @@ void test_map_unknown_method(test_suite_t *suite) {
 void test_map_duplicate_declaration(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
                      "map m: int[int];\n"
-                     "probe p:e { m[pid()] := 1; }");
+                     "probe p:e { m[pid()] = 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "more than once") != NULL);
