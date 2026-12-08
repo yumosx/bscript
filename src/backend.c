@@ -13,8 +13,15 @@ static size_t aligned(size_t size) {
   return (size + 7) & ~(size_t)7;
 }
 
-static enum bpf_map_type kernel_type(sema_map_kind kind) {
-  return kind == SEMA_MAP_ARRAY ? BPF_MAP_TYPE_ARRAY : BPF_MAP_TYPE_HASH;
+/*
+ * kernel_type picks the kernel map type. A per-CPU map has one value slot per
+ * CPU, which is what lets an aggregation update its value without atomics.
+ */
+static enum bpf_map_type kernel_type(const sema_map *decl) {
+  if (decl->kind == SEMA_MAP_ARRAY)
+    return decl->percpu ? BPF_MAP_TYPE_PERCPU_ARRAY : BPF_MAP_TYPE_ARRAY;
+
+  return decl->percpu ? BPF_MAP_TYPE_PERCPU_HASH : BPF_MAP_TYPE_HASH;
 }
 
 /* Records the semantic context without creating any kernel object. */
@@ -44,8 +51,7 @@ int backend_create_maps(backend *b, sema_ctx *ctx) {
     if (decl->aggregation == SEMA_AGG_HIST)
       key_size = 8;
 
-    map->fd =
-        bpf_map_create(kernel_type(decl->kind), key_size, value_size, 1024);
+    map->fd = bpf_map_create(kernel_type(decl), key_size, value_size, 1024);
     if (map->fd < 0) {
       log_error("cannot create map '%s'\n", decl->name);
       free(map);
@@ -55,6 +61,7 @@ int backend_create_maps(backend *b, sema_ctx *ctx) {
     map->decl = decl;
     map->key_size = key_size;
     map->value_size = value_size;
+    map->percpu = decl->percpu;
     b->maps[i] = map;
   }
 

@@ -209,6 +209,17 @@ probe syscalls:sys_enter_execve {
 
 使用 map 计数时无需在每次事件中调用 `out()`；按 `Ctrl-C` 停止脚本后，bscript 会在用户态输出 map 的键和值。
 
+计数的 map 是 per-CPU 的：每个 CPU 各存一份值，累加因此不需要原子指令，两个 CPU
+也不会互相覆盖，打印时再把各 CPU 的副本相加。也可以直接声明这种存储：
+
+```c
+map cnt: int[int] @percpu_hash;    /* 每个 CPU 一个 value 槽 */
+map bins: int[int] @percpu_array;  /* 同上，但底层是数组 */
+```
+
+四种 kind 是 `hash`（默认）、`array`、`percpu_hash`、`percpu_array`。per-CPU 的
+map 只能存 `int`：字符串读回来时需要挑某个 CPU 的副本，语义不成立。
+
 `map[键].hist()` 则是直方图：内核按键值取 `1 + floor(log2(值))` 分桶，
 无论数值怎么分布 map 都只有几十项，退出时按桶画成条形图，负数落入 `< 0` 桶。
 

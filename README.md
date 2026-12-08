@@ -211,6 +211,20 @@ probe syscalls:sys_enter_execve {
 
 You do not need to call `out()` for every counted event. When you stop the script with `Ctrl-C`, bscript prints the map keys and values in user space.
 
+A counted map is per-CPU: every CPU keeps its own copy of the value, so the
+increment needs no atomics and two CPUs can never overwrite each other's count.
+The copies are summed when the map is printed. The declaration can ask for that
+storage directly:
+
+```c
+map cnt: int[int] @percpu_hash;    /* one value slot per CPU */
+map bins: int[int] @percpu_array;  /* the same, over an array */
+```
+
+The four kinds are `hash` (default), `array`, `percpu_hash` and
+`percpu_array`. A per-CPU map must hold `int` values: reading a string back
+would mean choosing one CPU's copy.
+
 `map[key].hist()` fills a histogram instead: the kernel buckets the key by
 `1 + floor(log2(value))`, so the map stays small however the values are spread,
 and the buckets are drawn as bars. Negative values land in the `< 0` bucket.

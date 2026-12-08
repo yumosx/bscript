@@ -336,6 +336,64 @@ void test_map_count_needs_int_value(test_suite_t *suite) {
   release(r);
 }
 
+/* An aggregation is per-CPU so two CPUs never write the same value slot. */
+void test_aggregation_maps_are_percpu(test_suite_t *suite) {
+  result r = analyze("map c: int[int];\n"
+                     "probe p:e { c[pid()].count(); }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+
+  r = analyze("map h: int[int];\nprobe p:e { h[pid()].hist(); }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+/* A map the script fills itself keeps one shared slot; `=` overwrites it. */
+void test_plain_maps_are_not_percpu(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\nprobe p:e { m[pid()] = 1; }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_FALSE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+void test_map_kind_names(test_suite_t *suite) {
+  result r = analyze("map m: int[int] @percpu_array;\n"
+                     "probe p:e { m[pid()] = 1; }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(SEMA_MAP_ARRAY, r.ctx->maps[0]->kind);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+
+  r = analyze("map m: int[int] @percpu_hash;\nprobe p:e { m[pid()] = 1; }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(SEMA_MAP_HASH, r.ctx->maps[0]->kind);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+void test_map_kind_unknown_lists_the_kinds(test_suite_t *suite) {
+  result r = analyze("map m: int[int] @lru;\nprobe p:e { m[1] = 1; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "unknown map kind 'lru'") != NULL);
+  ASSERT_TRUE(strstr(first_message(r), "percpu_hash") != NULL);
+  release(r);
+}
+
+/* Reading a string back from a per-CPU map would mean picking one CPU. */
+void test_percpu_map_rejects_str_value(test_suite_t *suite) {
+  result r = analyze("map m: str[int] @percpu_hash;\n"
+                     "probe p:e { m[1] = \"x\"; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "per-CPU map needs an int value") !=
+              NULL);
+  release(r);
+}
+
 void test_map_hist_marks_the_map(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
                      "probe p:e { m[pid()].hist(); }");
@@ -704,6 +762,11 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(map_value_type);
   TEST_CASE(map_shared_between_probes);
   TEST_CASE(map_count_method);
+  TEST_CASE(aggregation_maps_are_percpu);
+  TEST_CASE(plain_maps_are_not_percpu);
+  TEST_CASE(map_kind_names);
+  TEST_CASE(map_kind_unknown_lists_the_kinds);
+  TEST_CASE(percpu_map_rejects_str_value);
   TEST_CASE(map_hist_marks_the_map);
   TEST_CASE(map_hist_needs_int_key);
   TEST_CASE(map_hist_cannot_be_read);

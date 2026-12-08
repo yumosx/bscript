@@ -26,6 +26,43 @@ static void label(size_t bucket, char *buffer, size_t capacity) {
   map_print_histogram_label(bucket, buffer, capacity);
 }
 
+/* Per-CPU values are one slot per CPU; the printer sums them. */
+void test_reduce_sums_cpu_slots(test_suite_t *suite) {
+  uint64_t slots[3] = {2, 3, 5};
+
+  ASSERT_EQ(10, map_print_reduce_sum(slots, sizeof(uint64_t), 3));
+}
+
+void test_reduce_single_slot(test_suite_t *suite) {
+  uint64_t slots[1] = {42};
+
+  ASSERT_EQ(42, map_print_reduce_sum(slots, sizeof(uint64_t), 1));
+}
+
+/* The kernel rounds every per-CPU slot up to 8 bytes, so a 4-byte value
+ * still advances 8 bytes per CPU. */
+void test_reduce_respects_slot_stride(test_suite_t *suite) {
+  /* Two 4-byte values, each padded to the next 8-byte boundary. */
+  const unsigned char slots[16] = {7, 0, 0, 0, 0, 0, 0, 0,
+                                   5, 0, 0, 0, 0, 0, 0, 0};
+
+  ASSERT_EQ(8, map_print_slot_stride(4));
+  ASSERT_EQ(8, map_print_slot_stride(8));
+  ASSERT_EQ(16, map_print_slot_stride(9));
+  ASSERT_EQ(12, map_print_reduce_sum(slots, 4, 2));
+}
+
+void test_cpu_slots_of_a_normal_map(test_suite_t *suite) {
+  sema_map decl = {0};
+  ir_map map = {.decl = &decl, .value_size = 8, .percpu = false};
+
+  ASSERT_EQ(1, map_print_cpu_slots(&map));
+
+  map.percpu = true;
+  /* A per-CPU map has at least one slot, and one per possible CPU. */
+  ASSERT_TRUE(map_print_cpu_slots(&map) >= 1);
+}
+
 void test_histogram_labels(test_suite_t *suite) {
   char buffer[32];
 
@@ -113,6 +150,10 @@ void test_histogram_negative_bucket(test_suite_t *suite) {
 }
 
 TEST_SUITE(map_print_tests) {
+  TEST_CASE(reduce_sums_cpu_slots);
+  TEST_CASE(reduce_single_slot);
+  TEST_CASE(reduce_respects_slot_stride);
+  TEST_CASE(cpu_slots_of_a_normal_map);
   TEST_CASE(histogram_labels);
   TEST_CASE(histogram_empty_prints_nothing);
   TEST_CASE(histogram_renders_buckets);

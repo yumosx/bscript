@@ -697,6 +697,12 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
   map->used = true;
   check_map_key(a, map_node, map);
   map->aggregation = aggregation;
+  /*
+   * The kernel's count is a read-modify-write on the map value. Give every
+   * CPU its own slot so two CPUs never write the same memory; user space sums
+   * the slots on exit.
+   */
+  map->percpu = true;
   return record(a, expr, sema_type_void);
 }
 
@@ -970,6 +976,33 @@ static bool resolve_type_name(analyzer *a, const char *name, source_pos_t pos,
   return false;
 }
 
+/*
+ * The declaration's kind names one of four kernel map types: the storage
+ * (hash or array) and whether every CPU gets its own value slot.
+ */
+static bool resolve_map_kind(analyzer *a, const char *name, source_pos_t pos,
+                             sema_map *map) {
+  if (strcmp(name, "hash") == 0) {
+    map->kind = SEMA_MAP_HASH;
+  } else if (strcmp(name, "array") == 0) {
+    map->kind = SEMA_MAP_ARRAY;
+  } else if (strcmp(name, "percpu_hash") == 0) {
+    map->kind = SEMA_MAP_HASH;
+    map->percpu = true;
+  } else if (strcmp(name, "percpu_array") == 0) {
+    map->kind = SEMA_MAP_ARRAY;
+    map->percpu = true;
+  } else {
+    error(a, pos,
+          "unknown map kind '%s' (supported: hash, array, percpu_hash, "
+          "percpu_array)",
+          name);
+    return false;
+  }
+
+  return true;
+}
+
 static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   sema_map *map;
   source_pos_t pos = decl->map_decl.pos;
@@ -983,13 +1016,7 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   map->name = string_duplicate(decl->name);
   map->pos = pos;
 
-  if (strcmp(decl->map_decl.kind, "hash") == 0) {
-    map->kind = SEMA_MAP_HASH;
-  } else if (strcmp(decl->map_decl.kind, "array") == 0) {
-    map->kind = SEMA_MAP_ARRAY;
-  } else {
-    error(a, pos, "unknown map kind '%s' (supported: hash, array)",
-          decl->map_decl.kind);
+  if (!resolve_map_kind(a, decl->map_decl.kind, pos, map)) {
     free(map->name);
     free(map);
     return;
@@ -1007,6 +1034,15 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   if (map->kind == SEMA_MAP_ARRAY && map->key.kind == SEMA_TYPE_STR) {
     error(a, pos, "an array map needs an int key");
     map->key = sema_type_error;
+  }
+
+  /*
+   * A per-CPU map holds one value per CPU, so reading a string back would
+   * mean picking a CPU's copy; only integers have an unambiguous sum.
+   */
+  if (map->percpu && map->value.kind == SEMA_TYPE_STR) {
+    error(a, pos, "a per-CPU map needs an int value, not str");
+    map->value = sema_type_error;
   }
 
   sema_add_map(a->ctx, map);

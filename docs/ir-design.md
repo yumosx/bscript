@@ -166,7 +166,7 @@ typedef struct ir_program {
 | `comm()` | `IR_HELPER get_current_comm`，目标栈槽 |
 | `m[k]` 读 | key 写自己的槽 → `IR_MAP_LOOKUP`（空指针检查后拷贝，缺失键得 0） |
 | `m[k] = v` | key 与 value 各写自己的槽 → `IR_MAP_UPDATE` |
-| `m[k].count()` | lookup → 若空则初始化 → 加一 → update |
+| `m[k].count()` | lookup → 若空则初始化 → 加一 → update；map 是 per-CPU，各 CPU 只写自己的槽 |
 | `m[k].hist()` | key 先取 log2 桶号（0 表示负数），其余同 `count()`；map 的核键固定 8 字节 |
 | `out(...)` | 按 `sema_record` 逐字段写槽 → `IR_EMIT` |
 | `if` | `IR_JMP_FALSE` + 标签 |
@@ -354,6 +354,12 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 7. 运行已加载的 END，drain ring 让 END 的输出先于 map 落地
 8. dump map（`map_print`），直方图按 log2 桶渲染
 ```
+
+per-CPU map 在 dump 时先按 CPU 求和：`bpf_map_lookup_elem` 对 per-CPU map
+返回 `possible_cpus` 份 value 槽（每槽按 8 字节向上取整），`map_print` 用
+`libbpf_num_possible_cpus()` 拿槽数再累加。槽数必须与内核一致，用
+`_SC_NPROCESSORS_ONLN` 会少算离线 CPU 的槽。array map 的每个 key 都预先存在，
+所以 dump 时跳过值为 0 的槽，否则会打印上千行未写入的 0。
 
 map 必须先于程序加载创建，因为指令里要烧入 fd；BEGIN 排在任何 attach
 之前，才能为后续 probe 预填 map。`BEGIN`/`END` 没有可 attach 的内核事件，

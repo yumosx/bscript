@@ -178,10 +178,23 @@ map 必须在顶层显式声明，声明位于所有 probe 之外，脚本内全
 声明语法（需要 parser 扩展，见“对前端的要求”）：
 
 ```
-map enter: str[int];        // hash：key 为 int，value 为 str
-map curfreq: int[int];
-map lat: int[int] @array;   // 数组映射，key 必须是 int
+map enter: str[int];              // hash：key 为 int，value 为 str
+map curfreq: int[int];            // 同上，默认就是 hash
+map lat: int[int] @array;         // 数组映射，key 必须是 int
+map cnt: int[int] @percpu_hash;   // 每个 CPU 一个 value 槽
+map bins: int[int] @percpu_array; // 两者组合；key 必须是 int
 ```
+
+四种 kind 对应四种内核 map 类型：`HASH`、`ARRAY`、`PERCPU_HASH`、
+`PERCPU_ARRAY`。
+
+per-CPU 的 value 是「每 CPU 一份」，因此：
+
+- 用户态读取时内核返回 `possible_cpus` 份槽，须按 CPU 求和后再显示；
+- value 只能是 `int`：字符串需要挑某个 CPU 的副本，语义不成立，声明时报错；
+- 聚合方法（`count()`/`hist()`）自动把 map 变成 per-CPU。内核里的累加是
+  「读-改-写」，非 per-CPU 时两个 CPU 会互相覆盖；per-CPU 后每个 CPU 只写
+  自己的槽，不需要原子指令。
 
 规则：
 
@@ -193,6 +206,8 @@ map lat: int[int] @array;   // 数组映射，key 必须是 int
   的名字在顶层声明里已经引入。
 - 只声明未使用的 map 给警告，不分配内核资源。
 - key 个数与尺寸映射到 eBPF `key_size`；value 尺寸取对齐后值。
+- `array`/`percpu_array` 的 key 固定 4 字节（内核要求 u32），`hist()` 的 key
+  固定 8 字节（桶号）。
 - `max_entries` 采用默认值，可在声明中加可选参数，首版固定即可。
 
 方法规则：

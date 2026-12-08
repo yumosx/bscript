@@ -64,6 +64,15 @@ typedef struct sema_map {
   sema_type key;
   sema_type value;
   sema_map_aggregation aggregation;
+
+  /*
+   * Per-CPU maps give every CPU its own value slot. An aggregation is
+   * per-CPU because its read-modify-write would otherwise lose updates on
+   * SMP hosts; the kernel needs no atomics when each CPU owns its slot, and
+   * user space sums the slots when the map is printed.
+   */
+  bool percpu;
+
   source_pos_t pos;
   bool used;
 } sema_map;
