@@ -13,7 +13,7 @@
 | `tests/include/` | 仅供测试使用的头文件 |
 | `examples/tracepoint/` | tracepoint 示例脚本 |
 | `examples/kprobe/` | kprobe 示例脚本 |
-| `docs/` | 使用指南与项目文档；[parser-grammar.md](parser-grammar.md) 描述语法、语法树约定与错误模型 |
+| `docs/` | 使用指南与项目文档；[parser-grammar.md](parser-grammar.md) 描述语法、语法树约定与错误模型，[semantic-analysis.md](semantic-analysis.md) 描述语义分析的类型契约与检查点 |
 | `build/` | 编译器、目标文件、依赖文件和测试程序 |
 | `.github/workflows/` | 持续集成配置 |
 
@@ -22,13 +22,15 @@
 | 模块 | 职责 |
 | --- | --- |
 | `lexer`、`parser`、`ast` | 词法分析、语法分析和语法树 |
-| `semantic`、`symbol_table` | 类型标注、作用域和符号管理 |
-| `ir`、`codegen`、`bpf_program` | 中间表示、eBPF 指令生成与程序构建 |
-| `builtins` | DSL 内置函数 |
+| `insn`、`op`、`bpf_program` | eBPF 指令宏、DSL 运算符与 eBPF 程序缓冲 |
 | `kernel`、`event_buffer` | 内核交互、事件缓冲与用户态输出 |
 | `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |
 | `log`、`histogram` | 日志、错误处理和直方图输出 |
 | `main` | 命令行入口和程序生命周期 |
+
+语义分析与中间表示正在重新设计，相关模块（`semantic`、`symbol_table`、
+`builtins`、`ir`、`codegen`）已删除。重新接入前，`main` 只运行前端
+（词法分析、语法分析、语法树），不生成 eBPF 程序。
 
 ## 命名与依赖约定
 

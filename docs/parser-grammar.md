@@ -94,7 +94,7 @@ probe syscalls:sys_enter_execve {
 
 `parse_program()` 解析失败时返回 `NULL` 且不会终止进程，`parser_error()` 给出第一个错误的描述，包含期望的语法结构、实际读到的词法单元和词法单元序号。调用方始终持有解析器，需要调用 `parser_destroy()` 释放解析器和词法器。
 
-`if` 与 `unroll` 目前只有语法与语法树支持，`else` 分支、`NODE_UNROLL` 与 `NODE_ASSIGN` 的类型标注和代码生成仍需在语义分析和中间表示阶段补齐。
+`if` 与 `unroll` 目前只有语法与语法树支持，`else` 分支、`NODE_UNROLL` 与 `NODE_ASSIGN` 的类型标注和代码生成仍需在语义分析和中间表示阶段补齐；这两个阶段正在重新设计，当前代码库中尚未实现。
 
 ## 测试
 

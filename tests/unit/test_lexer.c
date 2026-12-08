@@ -15,6 +15,7 @@ void test_comments(test_suite_t *suite);
 void test_whitespace(test_suite_t *suite);
 void test_illegal_tokens(test_suite_t *suite);
 void test_eof(test_suite_t *suite);
+void test_source_positions(test_suite_t *suite);
 
 TEST_SUITE(lexer_tests) {
   TEST_CASE(single_char_tokens);
@@ -27,6 +28,7 @@ TEST_SUITE(lexer_tests) {
   TEST_CASE(whitespace);
   TEST_CASE(illegal_tokens);
   TEST_CASE(eof);
+  TEST_CASE(source_positions);
 }
 
 void test_single_char_tokens(test_suite_t *suite) {
@@ -503,6 +505,79 @@ void test_eof(test_suite_t *suite) {
   ASSERT_EQ(TOKEN_EOF, token->type);
   ASSERT_STR_EQ("", token->literal);
 
+  token_destroy(token);
+  lexer_destroy(lexer);
+}
+
+void test_source_positions(test_suite_t *suite) {
+  lexer_t *lexer = lexer_init("probe a {\n  x := 1;\n}\n");
+  token_t *token;
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_PROBE, token->type);
+  ASSERT_EQ(1, token->pos.line);
+  ASSERT_EQ(1, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  ASSERT_EQ(1, token->pos.line);
+  ASSERT_EQ(7, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_LEFT_BRACE, token->type);
+  ASSERT_EQ(1, token->pos.line);
+  ASSERT_EQ(9, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  ASSERT_EQ(2, token->pos.line);
+  ASSERT_EQ(3, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_DECLARE, token->type);
+  ASSERT_EQ(2, token->pos.line);
+  ASSERT_EQ(5, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_INT, token->type);
+  ASSERT_EQ(2, token->pos.line);
+  ASSERT_EQ(8, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_SEMICOLON, token->type);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_RIGHT_BRACE, token->type);
+  ASSERT_EQ(3, token->pos.line);
+  ASSERT_EQ(1, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_EOF, token->type);
+  ASSERT_EQ(4, token->pos.line);
+  ASSERT_EQ(1, token->pos.column);
+  token_destroy(token);
+
+  /* Comments and string literals must not lose the line count. */
+  lexer_destroy(lexer);
+  lexer = lexer_init("// one\n// two\n\"a\nb\" x");
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_STRING, token->type);
+  ASSERT_EQ(3, token->pos.line);
+  ASSERT_EQ(1, token->pos.column);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  ASSERT_EQ(4, token->pos.line);
+  ASSERT_EQ(4, token->pos.column);
   token_destroy(token);
   lexer_destroy(lexer);
 }

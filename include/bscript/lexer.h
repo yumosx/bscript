@@ -47,9 +47,16 @@
 typedef enum token_type { TOKEN_TYPE_TABLE } token_type;
 #undef TYPE
 
+/* One-based source position of the first character of a token. */
+typedef struct source_pos_t {
+  size_t line;
+  size_t column;
+} source_pos_t;
+
 typedef struct token_t {
   char *literal;
   token_type type;
+  source_pos_t pos;
 } token_t;
 
 typedef struct lexer_t {
@@ -57,6 +64,11 @@ typedef struct lexer_t {
   size_t pos;
   char ch;
   char *input;
+  size_t line;
+  size_t column;
+  /* Start of the token being scanned; token_alloc() reads these. */
+  size_t token_line;
+  size_t token_column;
 } lexer_t;
 
 char *scan_identifier(lexer_t *lexer);
