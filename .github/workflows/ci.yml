@@ -69,11 +69,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cppcheck
 
+      # Correctness checks block the job; style suggestions are reported only,
+      # because they include deliberate dead code kept for later features.
       - name: Run cppcheck
         run: |
-          cppcheck --enable=all --error-exitcode=1 \
-            --suppress=missingIncludeSystem -Iinclude/bscript -Itests/include \
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 \
+            --inline-suppr --suppress=missingIncludeSystem \
+            -Iinclude/bscript -Itests/include \
             src tests
+
+      - name: Report style suggestions
+        if: always()
+        run: |
+          cppcheck --enable=style --suppress=missingIncludeSystem \
+            -Iinclude/bscript -Itests/include \
+            src tests || true
 
   memory-check:
     name: Memory Check with Valgrind
