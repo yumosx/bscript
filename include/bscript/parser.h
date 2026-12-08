@@ -15,6 +15,7 @@
  *   item        := "probe" IDENT ":" IDENT block
  *                | "kprobe" IDENT block
  *                | ("BEGIN" | "END") block
+ *                | "map" IDENT ":" IDENT "[" IDENT "]" ("@" IDENT)? ";"
  *   block       := "{" statement* "}"
  *   statement   := "if" "(" expression ")" block ("else" (block | statement))?
  *                | "unroll" INT block
@@ -34,6 +35,12 @@
  *
  * A map method call is written `map[key].count()` and becomes an NODE_EXPR with
  * opcode OP_METHOD, the map on the left and the method call on the right.
+ *
+ * `map enter: str[int];` declares a global map at top level and becomes
+ * NODE_MAP_DECL: the value type comes first, the key type is in brackets, and
+ * an optional `@array` suffix overrides the default hash kind.
+ * `map` is not a reserved word: it starts a declaration only when an
+ * identifier follows it at item level.
  *
  * Errors
  * ------

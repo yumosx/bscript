@@ -61,6 +61,99 @@ void test_probe_category_is_verbatim(test_suite_t *suite) {
   free_node_list(head);
 }
 
+void test_map_declaration(test_suite_t *suite) {
+  node_t *head = parse_source("map enter: str[int];"
+                              "map curfreq: int[int] @array;"
+                              "probe p:e { enter[pid()] := args->filename; }");
+  node_t *node = head;
+
+  ASSERT_NOT_NULL(node);
+  ASSERT_EQ(NODE_MAP_DECL, node->type);
+  ASSERT_STR_EQ("enter", node->name);
+  ASSERT_STR_EQ("hash", node->map_decl.kind);
+  ASSERT_STR_EQ("int", node->map_decl.key_type);
+  ASSERT_STR_EQ("str", node->map_decl.value_type);
+  ASSERT_EQ(1, node->map_decl.pos.line);
+  ASSERT_EQ(1, node->map_decl.pos.column);
+
+  node = node->next;
+  ASSERT_EQ(NODE_MAP_DECL, node->type);
+  ASSERT_STR_EQ("curfreq", node->name);
+  ASSERT_STR_EQ("array", node->map_decl.kind);
+  ASSERT_STR_EQ("int", node->map_decl.value_type);
+  ASSERT_EQ(1, node->map_decl.pos.line);
+  ASSERT_EQ(21, node->map_decl.pos.column);
+
+  node = node->next;
+  ASSERT_EQ(NODE_PROBE, node->type);
+  ASSERT_EQ(NODE_DEC, node->probe.stmts->type);
+  ASSERT_EQ(NODE_MAP, node->probe.stmts->dec.var->type);
+  ASSERT_STR_EQ("enter", node->probe.stmts->dec.var->name);
+  ASSERT_NULL(node->next);
+
+  free_node_list(head);
+}
+
+/* `map` stays a usable identifier when no identifier follows it. */
+void test_map_is_not_a_keyword(test_suite_t *suite) {
+  node_t *head = parse_source("probe p:e { map := 1; map[1] = 2; }");
+  node_t *stmts;
+
+  ASSERT_NOT_NULL(head);
+  stmts = head->probe.stmts;
+  ASSERT_EQ(NODE_DEC, stmts->type);
+  ASSERT_STR_EQ("map", stmts->dec.var->name);
+
+  stmts = stmts->next;
+  ASSERT_EQ(NODE_ASSIGN, stmts->type);
+  ASSERT_EQ(NODE_MAP, stmts->assign.lval->type);
+  ASSERT_STR_EQ("map", stmts->assign.lval->name);
+
+  free_node_list(head);
+}
+
+void test_map_declaration_errors(test_suite_t *suite) {
+  lexer_t *lexer;
+  parser_t *parser;
+  node_t *node;
+
+  lexer = lexer_init("map enter str[int];");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_TRUE(strstr(parser_error(parser), "Colon") != NULL);
+  parser_destroy(parser);
+
+  lexer = lexer_init("map enter: str int];");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_TRUE(strstr(parser_error(parser), "Left Bracket") != NULL);
+  parser_destroy(parser);
+
+  lexer = lexer_init("map enter: str[int]");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_TRUE(strstr(parser_error(parser), "Semicolon") != NULL);
+  parser_destroy(parser);
+
+  lexer = lexer_init("map enter: str[int] @;");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_TRUE(strstr(parser_error(parser), "Ident") != NULL);
+  parser_destroy(parser);
+
+  /* A declaration is a top-level item, not a statement. */
+  lexer = lexer_init("probe p:e { map enter: str[int]; }");
+  parser = parser_init(lexer);
+  node = parse_program(parser);
+  ASSERT_NULL(node);
+  ASSERT_NOT_NULL(parser_error(parser));
+  parser_destroy(parser);
+}
+
 void test_kprobe(test_suite_t *suite) {
   node_t *node = parse_source("kprobe dev_queue_xmit { }");
 
@@ -501,6 +594,9 @@ void test_error_index_of_call(test_suite_t *suite) {
 }
 
 TEST_SUITE(parser_tests) {
+  TEST_CASE(map_declaration);
+  TEST_CASE(map_is_not_a_keyword);
+  TEST_CASE(map_declaration_errors);
   TEST_CASE(syscall_probe);
   TEST_CASE(tracepoint_category);
   TEST_CASE(probe_category_is_verbatim);

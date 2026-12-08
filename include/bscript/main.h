@@ -4,9 +4,8 @@
 #include "ast.h"
 #include "event_buffer.h"
 #include "ir.h"
-#include "kernel.h"
 #include "lexer.h"
 #include "parser.h"
-#include "semantic.h"
+#include "sema.h"
 
 #endif

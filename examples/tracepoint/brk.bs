@@ -1,8 +1,10 @@
+map hits: int[str];
+
 BEGIN {
     out("%-18s %-16s\n", "PID", "COMM");
 }
 
 probe syscalls:sys_enter_brk {
-    map[comm()].count();
+    hits[comm()].count();
     out("%-18d %-16s\n", pid(), comm());
 }

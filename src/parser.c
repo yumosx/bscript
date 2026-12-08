@@ -375,6 +375,7 @@ static node_t *finish_map_method(parser_t *parser, node_t *target) {
 
 static node_t *parse_primary(parser_t *parser) {
   node_t *primary;
+  source_pos_t pos = current(parser)->pos;
 
   switch (current_type(parser)) {
   case TOKEN_INT:
@@ -390,15 +391,19 @@ static node_t *parse_primary(parser_t *parser) {
     return expected_expression(parser);
   }
 
+  primary->pos = pos;
   shift(parser);
   return primary;
 }
 
 static node_t *parse_expression(parser_t *parser, precedence_t min_precedence) {
   node_t *left = parse_primary(parser);
+  source_pos_t pos;
 
   if (!left)
     return NULL;
+
+  pos = left->pos;
 
   for (;;) {
     if (at(parser, TOKEN_LEFT_PAREN)) {
@@ -413,6 +418,9 @@ static node_t *parse_expression(parser_t *parser, precedence_t min_precedence) {
 
     if (!left)
       return NULL;
+
+    /* Postfix forms report the position of their target. */
+    left->pos = pos;
   }
 
   for (;;) {
@@ -433,6 +441,7 @@ static node_t *parse_expression(parser_t *parser, precedence_t min_precedence) {
     }
 
     left = node_expr_new(opcode, left, right);
+    left->pos = pos;
   }
 
   return left;
@@ -444,6 +453,8 @@ static node_t *parse_expression(parser_t *parser, precedence_t min_precedence) {
  */
 static node_t *parse_initializer(parser_t *parser) {
   char *type, *value;
+  source_pos_t pos = current(parser)->pos;
+  node_t *cast;
 
   if (!at(parser, TOKEN_LEFT_PAREN) || next_type(parser) != TOKEN_IDENT)
     return parse_expression(parser, PREC_LOWEST);
@@ -466,7 +477,9 @@ static node_t *parse_initializer(parser_t *parser) {
     return NULL;
   }
 
-  return node_cast_new(type, value);
+  cast = node_cast_new(type, value);
+  cast->pos = pos;
+  return cast;
 }
 
 /* Statements */
@@ -531,11 +544,19 @@ static node_t *parse_simple_statement(parser_t *parser) {
   if (!target)
     return NULL;
 
-  if (match(parser, TOKEN_DECLARE))
-    return parse_declaration(parser, target);
+  if (match(parser, TOKEN_DECLARE)) {
+    node_t *decl = parse_declaration(parser, target);
+    if (decl)
+      decl->pos = target->pos;
+    return decl;
+  }
 
-  if (match(parser, TOKEN_ASSIGN))
-    return parse_assignment(parser, target);
+  if (match(parser, TOKEN_ASSIGN)) {
+    node_t *assign = parse_assignment(parser, target);
+    if (assign)
+      assign->pos = target->pos;
+    return assign;
+  }
 
   if (!expect_token(parser, TOKEN_SEMICOLON)) {
     free_node(target);
@@ -546,7 +567,8 @@ static node_t *parse_simple_statement(parser_t *parser) {
 }
 
 static node_t *parse_if_statement(parser_t *parser) {
-  node_t *condition, *then_stmts, *else_stmts = NULL;
+  node_t *condition, *then_stmts, *else_stmts = NULL, *result;
+  source_pos_t pos = current(parser)->pos;
 
   shift(parser); /* 'if' */
 
@@ -579,7 +601,9 @@ static node_t *parse_if_statement(parser_t *parser) {
     }
   }
 
-  return node_if_new(condition, then_stmts, else_stmts);
+  result = node_if_new(condition, then_stmts, else_stmts);
+  result->pos = pos;
+  return result;
 }
 
 static node_t *parse_unroll_statement(parser_t *parser) {
@@ -648,9 +672,84 @@ static node_t *parse_block(parser_t *parser) {
 
 /* Program items */
 
+/*
+ * `map enter: str[int];` declares a global map: value type first, key type in
+ * brackets, mirroring how `enter[pid()]` yields a value. Hash is the default
+ * kind; an optional `@array` suffix selects an array map.
+ *
+ * `map` is recognised by context, not as a keyword, so a variable named `map`
+ * keeps working.
+ */
+static bool at_map_declaration(const parser_t *parser) {
+  return at(parser, TOKEN_IDENT) &&
+         strcmp(token_literal(current(parser)), "map") == 0 &&
+         next_type(parser) == TOKEN_IDENT;
+}
+
+/* Optional `@array` / `@hash` suffix; the default kind is hash. */
+static char *parse_map_kind(parser_t *parser) {
+  char *kind;
+
+  if (!at(parser, TOKEN_AT))
+    return string_duplicate("hash");
+
+  shift(parser); /* '@' */
+
+  kind = take_literal(parser, TOKEN_IDENT);
+  if (!kind)
+    return NULL;
+
+  return kind;
+}
+
+static node_t *parse_map_declaration(parser_t *parser) {
+  source_pos_t pos = current(parser)->pos;
+  char *name = NULL, *kind = NULL, *key = NULL, *value = NULL;
+
+  shift(parser); /* 'map' */
+
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name)
+    return NULL;
+
+  if (!expect_token(parser, TOKEN_COLON))
+    goto error;
+
+  value = take_literal(parser, TOKEN_IDENT);
+  if (!value)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_LEFT_BRACKET))
+    goto error;
+
+  key = take_literal(parser, TOKEN_IDENT);
+  if (!key)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_RIGHT_BRACKET))
+    goto error;
+
+  kind = parse_map_kind(parser);
+  if (!kind)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_SEMICOLON))
+    goto error;
+
+  return node_map_decl_new(name, kind, key, value, pos);
+
+error:
+  free(name);
+  free(kind);
+  free(key);
+  free(value);
+  return NULL;
+}
+
 static node_t *parse_special_block(parser_t *parser) {
   char *name = string_duplicate(token_literal(current(parser)));
-  node_t *stmts;
+  source_pos_t pos = current(parser)->pos;
+  node_t *stmts, *result;
 
   shift(parser);
 
@@ -660,7 +759,9 @@ static node_t *parse_special_block(parser_t *parser) {
     return NULL;
   }
 
-  return node_test_new(name, stmts);
+  result = node_test_new(name, stmts);
+  result->pos = pos;
+  return result;
 }
 
 /*
@@ -672,7 +773,8 @@ static node_t *parse_special_block(parser_t *parser) {
 static node_t *parse_probe(parser_t *parser) {
   char *category, *event, *name;
   size_t size;
-  node_t *stmts;
+  node_t *stmts, *result;
+  source_pos_t pos = current(parser)->pos;
 
   shift(parser); /* 'probe' */
 
@@ -703,12 +805,15 @@ static node_t *parse_probe(parser_t *parser) {
     return NULL;
   }
 
-  return node_probe_new(name, stmts);
+  result = node_probe_new(name, stmts);
+  result->pos = pos;
+  return result;
 }
 
 static node_t *parse_kprobe(parser_t *parser) {
   char *name;
-  node_t *stmts;
+  node_t *stmts, *result;
+  source_pos_t pos = current(parser)->pos;
 
   shift(parser); /* 'kprobe' */
 
@@ -722,7 +827,9 @@ static node_t *parse_kprobe(parser_t *parser) {
     return NULL;
   }
 
-  return node_kprobe_new(name, stmts);
+  result = node_kprobe_new(name, stmts);
+  result->pos = pos;
+  return result;
 }
 
 static node_t *parse_item(parser_t *parser) {
@@ -734,8 +841,12 @@ static node_t *parse_item(parser_t *parser) {
   case TOKEN_BEGIN:
   case TOKEN_END:
     return parse_special_block(parser);
+  case TOKEN_IDENT:
+    if (at_map_declaration(parser))
+      return parse_map_declaration(parser);
+    /* fall through */
   default:
-    set_unexpected(parser, "probe, kprobe, BEGIN, or END");
+    set_unexpected(parser, "map, probe, kprobe, BEGIN, or END");
     return NULL;
   }
 }

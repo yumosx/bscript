@@ -218,6 +218,16 @@ make check    # Check formatting and run cppcheck
 make fmt      # Format code with clang-format
 ```
 
+On non-Linux hosts (macOS, Windows) use the Docker environment; it provides the
+Linux toolchain and kernel uapi headers:
+
+```shell
+./docker/run.sh make test     # build and test inside the container
+./docker/run.sh               # interactive shell
+```
+
+See [docker/README.md](docker/README.md) for details.
+
 The repository is organized by responsibility:
 
 ```text

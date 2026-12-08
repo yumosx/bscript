@@ -138,6 +138,18 @@ node_t *node_test_new(char *name, node_t *stmts) {
   return n;
 }
 
+node_t *node_map_decl_new(char *name, char *kind, char *key_type,
+                          char *value_type, source_pos_t pos) {
+  node_t *n = node_new(NODE_MAP_DECL);
+
+  n->name = name;
+  n->map_decl.kind = kind;
+  n->map_decl.key_type = key_type;
+  n->map_decl.value_type = value_type;
+  n->map_decl.pos = pos;
+  return n;
+}
+
 void free_node_list(node_t *node) {
   node_t *next;
 
@@ -186,6 +198,12 @@ void free_node(node_t *node) {
   case NODE_MAP:
     free(node->name);
     free_node_list(node->map.args);
+    break;
+  case NODE_MAP_DECL:
+    free(node->name);
+    free(node->map_decl.kind);
+    free(node->map_decl.key_type);
+    free(node->map_decl.value_type);
     break;
   case NODE_REC:
     free_node_list(node->rec.args);

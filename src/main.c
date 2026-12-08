@@ -5,79 +5,195 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "backend.h"
+#include "kernel.h"
+#include "kernel_types.h"
 #include "log.h"
 #include "memory.h"
+#include "record_print.h"
 #include "text.h"
-#include "vector.h"
 
+static int dump_ir = 0;
+static int load_programs = 0;
 static int term_sig = 0;
+
 static void term(int sig) {
   term_sig = sig;
-  return;
 }
 
-void attach(node_t *node, ebpf_t *ctx, int id) {
-  switch (node->type) {
-  case NODE_TEST:
-    bpf_test_attach(ctx);
-    break;
-  case NODE_KPROBE:
-    bpf_kprobe_attach(ctx, id);
-    break;
-  case NODE_PROBE:
-    bpf_probe_attach(ctx, id);
-    break;
-  default:
-    break;
-  }
+/*
+ * One handler per out() call: the record tells us the byte layout and the call
+ * supplies the format string. Registration order matches the kernel-side event
+ * type ids assigned by evhandler_register().
+ */
+typedef struct output_handler {
+  evhandler_t handler;
+  const sema_record *record;
+  const char *format;
+} output_handler;
+
+static int output_event(event_t *ev, void *priv) {
+  output_handler *out = priv;
+
+  record_print(stdout, out->record, out->format, ev->data, ev->size);
+  return 0;
 }
 
-void print_map(symtable_t *st) {
-  int i;
-  for (i = 0; i < st->len; i++) {
-    if (st->table[i].type == SYM_MAP) {
-      map_dump(st->table[i].map->map);
+static void register_outputs(sema_ctx *ctx, const node_t *program) {
+  const node_t *item;
+
+  LIST_FOR_EACH(item, program) {
+    const node_t *stmt;
+
+    if (item->type == NODE_MAP_DECL)
+      continue;
+
+    LIST_FOR_EACH(stmt, item->probe.stmts) {
+      const sema_record *record;
+      output_handler *out;
+
+      if (stmt->type != NODE_CALL)
+        continue;
+      if (strcmp(stmt->name, "out") != 0 && strcmp(stmt->name, "printf") != 0)
+        continue;
+
+      record = sema_find_record(ctx, stmt);
+      if (!record)
+        continue;
+
+      out = xcalloc(1, sizeof(*out));
+      out->record = record;
+      out->format = stmt->call.args->name;
+      out->handler.priv = out;
+      out->handler.handle = output_event;
+      evhandler_register(&out->handler);
     }
   }
 }
 
-void run(node_t *node) {
-  node_t *head;
-  ebpf_t *code;
-  prog_t *prog;
-  symtable_t *st = symtable_new();
-  evpipe_t *evp = xcalloc(1, sizeof(*evp));
-  evpipe_init(evp, 4 << 10);
+/*
+ * Compiles every probe. With --load the programs are created and attached;
+ * otherwise the pipeline stops after emission, which is the default so the
+ * compiler stays usable on hosts without eBPF privileges.
+ */
+static int run(const char *filename, node_t *node) {
+  sema_ctx *ctx = sema_ctx_create();
+  backend b = {.perf_fd = -1};
+  node_t *item;
+  size_t probe_index = 0;
+  int status = EXIT_SUCCESS;
 
-  LIST_FOR_EACH(head, node) {
-    code = ebpf_new();
-    code->evp = evp;
-    code->st = st;
+  sema_set_kernel_types(ctx, kernel_types_system());
+  sema_analyze(ctx, node);
+  sema_diag_print(ctx, filename, stderr);
 
-    sema(head, code);
-    prog = gen_prog(head);
-    prog->ctx = code;
-    compile(prog);
-
-    attach(head, prog->ctx, head->probe.traceid);
+  if (ctx->error_count) {
+    sema_ctx_destroy(ctx);
+    return EXIT_FAILURE;
   }
 
-  siginterrupt(SIGINT, 1);
-  signal(SIGINT, term);
-  evpipe_loop(evp, &term_sig, -1);
-  print_map(st);
+  /*
+   * The perf event array must exist before emission because its fd is baked
+   * into the bpf_perf_event_output call.
+   */
+  evpipe_t *evp = NULL;
+
+  if (load_programs) {
+    evp = xcalloc(1, sizeof(*evp));
+    evpipe_init(evp, 4 << 10);
+  }
+
+  backend_init(&b, ctx, evp ? evp->mapfd : -1);
+  register_outputs(ctx, node);
+
+  if (load_programs && backend_create_maps(&b, ctx) != 0) {
+    backend_destroy(&b);
+    sema_ctx_destroy(ctx);
+    return EXIT_FAILURE;
+  }
+
+  LIST_FOR_EACH(item, node) {
+    ebpf_t *code;
+
+    if (item->type == NODE_MAP_DECL)
+      continue;
+
+    code = ebpf_new();
+    code->name = item->probe.name;
+    backend_compile_probe(&b, item, probe_index, code);
+
+    if (dump_ir) {
+      ir_program *prog = ir_program_create(item);
+
+      ir_lower_indexed(prog, ctx, probe_index);
+      ir_allocate(prog);
+      ir_dump(prog, stdout);
+      ir_program_destroy(prog);
+    }
+
+    if (load_programs) {
+      int id = 0, rc = 0;
+
+      if (item->type == NODE_PROBE)
+        id = bpf_get_probe_id(item->probe.name);
+      else if (item->type == NODE_KPROBE)
+        id = bpf_get_kprobe_id(item->probe.name);
+
+      if (item->type == NODE_PROBE)
+        rc = attach_probe(code, id);
+      else if (item->type == NODE_KPROBE)
+        rc = bpf_kprobe_attach(code, id);
+      else
+        rc = bpf_test_attach(code);
+
+      if (rc != 0) {
+        log_error("failed to attach %s (id=%d)\n", item->probe.name, id);
+        status = EXIT_FAILURE;
+      }
+    }
+
+    free(code);
+    probe_index++;
+  }
+
+  if (load_programs) {
+    siginterrupt(SIGINT, 1);
+    signal(SIGINT, term);
+    evpipe_loop(evp, &term_sig, -1);
+    free(evp);
+  } else if (!dump_ir) {
+    log_info("%s: compiled %zu probe(s); use --load to run\n", filename,
+             probe_index);
+  }
+
+  backend_destroy(&b);
+  sema_ctx_destroy(ctx);
+  return status;
 }
 
 int main(int argc, char **argv) {
-  char *filename, *input;
+  char *filename = NULL, *input;
   lexer_t *lexer;
   parser_t *parser;
   node_t *node;
+  int status;
+  int i;
 
-  if (argc != 2)
-    fatal("usage: %s <script.bs>\n", argv[0]);
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--dump-ir") == 0) {
+      dump_ir = 1;
+    } else if (strcmp(argv[i], "--load") == 0) {
+      load_programs = 1;
+    } else if (argv[i][0] == '-') {
+      fatal("unknown option: %s\n", argv[i]);
+    } else {
+      filename = argv[i];
+    }
+  }
 
-  filename = argv[1];
+  if (!filename)
+    fatal("usage: %s [--dump-ir] [--load] <script.bs>\n", argv[0]);
+
   input = file_read_all(filename);
   if (!input)
     return EXIT_FAILURE;
@@ -95,8 +211,8 @@ int main(int argc, char **argv) {
 
   parser_destroy(parser);
 
-  run(node);
+  status = run(filename, node);
   free_node_list(node);
   free(input);
-  return EXIT_SUCCESS;
+  return status;
 }

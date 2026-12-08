@@ -24,8 +24,6 @@ typedef enum extract {
   EXTRACT_OP_DIV_1G,
 } extract_op_t;
 
-#include "op.h"
-
 #define MOV(_dst, _src) INSN(BPF_ALU64 | BPF_MOV | BPF_X, _dst, _src, 0, 0)
 #define MOV32_IMM(_dst, _imm) INSN(BPF_ALU | BPF_MOV | BPF_K, _dst, 0, 0, _imm)
 #define MOV_IMM(_dst, _imm) INSN(BPF_ALU64 | BPF_MOV | BPF_K, _dst, 0, 0, _imm)

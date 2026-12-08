@@ -11,6 +11,7 @@ program     := item+
 item        := "probe" IDENT ":" IDENT block
              | "kprobe" IDENT block
              | ("BEGIN" | "END") block
+             | "map" IDENT ":" IDENT "[" IDENT "]" ("@" IDENT)? ";"
 block       := "{" statement* "}"
 statement   := "if" "(" expression ")" block ("else" (block | statement))?
              | "unroll" INT block
@@ -43,6 +44,26 @@ arguments   := (expression ("," expression)*)?
 | `->` | 字段访问，例如 `args->len` |
 
 后缀形式 `f(...)`、`map[...]` 和 `map[...].方法(...)` 的优先级高于所有中缀运算符，因此 `args->len * 2` 表示 `(args->len) * 2`。
+
+### map 声明
+
+map 必须在顶层显式声明，首次赋值不再隐式创建：
+
+```c
+map enter: str[int];        // hash：key 为 int，value 为 str
+map hits: int[str];         // hash：key 为 str，value 为 int
+map lat: int[int] @array;   // array：key 必须是 int
+```
+
+- 读法与索引一致：`enter[pid()]` 取出的是 value，因此声明写成
+  `enter: value类型[key类型]`，value 在前，key 在方括号里。
+- 默认类别是 `hash`，`@array` 后缀改为数组映射；`@hash` 可显式写出。
+- 声明生成 `NODE_MAP_DECL`，`name` 为 map 名，`map_decl.kind` 为类别名
+  （省略时为 `hash`），`map_decl.key_type` 与 `map_decl.value_type` 保留
+  类型名原文，`map_decl.pos` 记录 `map` 关键字的位置。
+- 解析器不校验类别名与类型名是否受支持，这属于语义分析。
+- `map` 不是保留字：只有顶层出现 `map IDENT` 序列时才按声明解析，
+  因此 `map := 1;` 和 `map[1] = 2;` 仍是合法语句。
 
 ### map 方法调用
 
@@ -89,12 +110,15 @@ probe syscalls:sys_enter_execve {
 | `NODE_CAST` | `cast.name`、`cast.value` |
 | `NODE_VAR`、`NODE_STR` | `name` |
 | `NODE_INT` | `integer` |
+| `NODE_MAP_DECL` | `name`、`map_decl.kind`、`map_decl.key_type`、`map_decl.value_type`、`map_decl.pos` |
+
+每个节点另有 `pos`，记录该构造第一个 token 的行列号，供诊断使用。
 
 ## 错误处理
 
 `parse_program()` 解析失败时返回 `NULL` 且不会终止进程，`parser_error()` 给出第一个错误的描述，包含期望的语法结构、实际读到的词法单元和词法单元序号。调用方始终持有解析器，需要调用 `parser_destroy()` 释放解析器和词法器。
 
-`if` 与 `unroll` 目前只有语法与语法树支持，`else` 分支、`NODE_UNROLL` 与 `NODE_ASSIGN` 的类型标注和代码生成仍需在语义分析和中间表示阶段补齐。
+`if` 与 `unroll` 目前只有语法与语法树支持，`else` 分支、`NODE_UNROLL` 与 `NODE_ASSIGN` 的类型标注和代码生成仍需在中间表示阶段补齐。语义分析已实现，见 [semantic-analysis.md](semantic-analysis.md)。
 
 ## 测试
 

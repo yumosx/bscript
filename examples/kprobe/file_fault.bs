@@ -1,4 +1,6 @@
+map hits: int[str];
+
 kprobe filemap_fault{
-    map[comm()].count();
+    hits[comm()].count();
     out("%s\n", comm());
 }

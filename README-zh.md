@@ -218,6 +218,16 @@ make check    # 检查代码格式并运行 cppcheck
 make fmt      # 使用 clang-format 格式化代码
 ```
 
+非 Linux 机器（macOS、Windows）用 `docker/` 里的环境编译和测试，镜像自带 Linux
+工具链与内核 uapi 头文件：
+
+```shell
+./docker/run.sh make test     # 在容器里构建并运行单元测试
+./docker/run.sh               # 进入交互 shell
+```
+
+详见 [docker/README.md](docker/README.md)。
+
 项目按职责划分目录：
 
 ```text
