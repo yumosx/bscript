@@ -46,6 +46,7 @@ void test_format_string_pointer(test_suite_t *suite) {
   ASSERT_EQ(KERNEL_FIELD_STR, field.kind);
   ASSERT_EQ(16, field.offset);
   ASSERT_EQ(8, field.size);
+  ASSERT_EQ(KERNEL_STRING_POINTER, field.string_storage);
   free(field.c_type);
 }
 
@@ -94,6 +95,7 @@ void test_format_char_array(test_suite_t *suite) {
   ASSERT_EQ(0, kernel_types_parse_format(text, "comm", &field));
   ASSERT_EQ(KERNEL_FIELD_STR, field.kind);
   ASSERT_EQ(16, field.size);
+  ASSERT_EQ(KERNEL_STRING_INLINE, field.string_storage);
   free(field.c_type);
 }
 
@@ -126,6 +128,9 @@ static int fake_lookup(const char *container, const char *field,
       out->kind = fake_fields[i].kind;
       out->offset = fake_fields[i].offset;
       out->size = fake_fields[i].size;
+      out->string_storage = fake_fields[i].kind == KERNEL_FIELD_STR
+                                ? KERNEL_STRING_POINTER
+                                : KERNEL_STRING_NONE;
       out->c_type = NULL;
       return 0;
     }

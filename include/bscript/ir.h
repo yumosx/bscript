@@ -46,13 +46,14 @@ typedef struct ir_value {
 
 typedef enum ir_op {
   /* data movement */
-  IR_LOAD_IMM,   /* dst = imm */
-  IR_MOV,        /* dst = lhs */
-  IR_LOAD_CTX,   /* dst = *(ctx + imm), size bytes */
-  IR_STORE,      /* *(r10 + dst.offset) = lhs, size bytes */
-  IR_LOAD,       /* dst = *(r10 + lhs.offset), size bytes */
-  IR_LOAD_STR,   /* copy a string literal to dst's stack slot */
-  IR_PROBE_READ, /* read size bytes from kernel address lhs into dst */
+  IR_LOAD_IMM,     /* dst = imm */
+  IR_MOV,          /* dst = lhs */
+  IR_LOAD_CTX,     /* dst = *(ctx + imm), size bytes */
+  IR_LOAD_CTX_STR, /* dst = string at ctx + imm, inline or via pointer */
+  IR_STORE,        /* *(r10 + dst.offset) = lhs, size bytes */
+  IR_LOAD,         /* dst = *(r10 + lhs.offset), size bytes */
+  IR_LOAD_STR,     /* copy a string literal to dst's stack slot */
+  IR_PROBE_READ,   /* read size bytes from kernel address lhs into dst */
 
   /* arithmetic and comparison */
   IR_ALU, /* dst = lhs op rhs, imm holds the BPF_ALU op */
@@ -84,7 +85,8 @@ typedef struct ir_insn {
   ir_map *map;
   int32_t imm;
   uint32_t size;
-  const char *str; /* IR_LOAD_STR payload, borrowed */
+  unsigned string_storage; /* string fields: 1 = inline, 2 = pointer */
+  const char *str;         /* IR_LOAD_STR payload, borrowed */
   source_pos_t pos;
 } ir_insn;
 

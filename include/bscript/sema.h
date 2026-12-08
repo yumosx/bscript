@@ -36,6 +36,9 @@ typedef struct sema_type {
   size_t offset; /* field byte offset within its record or struct */
   bool is_signed;
   char *pointee; /* SEMA_TYPE_PTR: BTF struct name, owned */
+
+  /* String fields only: 1 = inline bytes, 2 = pointer to bytes. */
+  unsigned string_storage;
 } sema_type;
 
 /* Maps are declared at top level with `map name: value[key];`. */

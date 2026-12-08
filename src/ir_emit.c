@@ -202,6 +202,20 @@ static void emit_load_ctx(emitter *e, const ir_insn *insn) {
 }
 
 static void emit_probe_read(emitter *e, const ir_insn *insn) {
+  if (insn->string_storage == 2) {
+    /* Pointer field: load the address from the struct, then read the bytes. */
+    load_reg(e, insn->lhs, BPF_REG_3);
+    if (insn->imm)
+      ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_3, insn->imm));
+    ebpf_emit(e->code, LDXDW(BPF_REG_3, 0, BPF_REG_3));
+
+    ebpf_emit(e->code, MOV(BPF_REG_1, BPF_REG_10));
+    ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_1, insn->dst->offset));
+    ebpf_emit(e->code, MOV_IMM(BPF_REG_2, insn->size ? insn->size : 16));
+    ebpf_emit(e->code, CALL(BPF_FUNC_probe_read_str));
+    return;
+  }
+
   load_reg(e, insn->lhs, BPF_REG_3);
   if (insn->imm)
     ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_3, insn->imm));
@@ -210,6 +224,31 @@ static void emit_probe_read(emitter *e, const ir_insn *insn) {
   ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_1, insn->dst->offset));
   ebpf_emit(e->code, MOV_IMM(BPF_REG_2, insn->size));
   ebpf_emit(e->code, CALL(BPF_FUNC_probe_read_kernel));
+}
+
+/* Reads a tracepoint string field, which may be inline bytes or a pointer. */
+static void emit_load_ctx_str(emitter *e, const ir_insn *insn) {
+  size_t size = insn->size ? insn->size : 16;
+  size_t i;
+
+  /* Zero the destination first so short strings stay NUL terminated. */
+  ebpf_emit(e->code, MOV_IMM(SCRATCH, 0));
+  for (i = 0; i < ((size + 7) & ~(size_t)7); i += 8)
+    ebpf_emit(e->code, STXDW(BPF_REG_10, insn->dst->offset + (int)i, SCRATCH));
+
+  if (insn->string_storage == 2) {
+    /* const char *field: the field holds the address of the bytes. */
+    ebpf_emit(e->code, LDXDW(BPF_REG_3, insn->imm, CTX));
+  } else {
+    /* char field[N]: the field address is the data. */
+    ebpf_emit(e->code, MOV(BPF_REG_3, CTX));
+    ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_3, insn->imm));
+  }
+
+  ebpf_emit(e->code, MOV(BPF_REG_1, BPF_REG_10));
+  ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_1, insn->dst->offset));
+  ebpf_emit(e->code, MOV_IMM(BPF_REG_2, size));
+  ebpf_emit(e->code, CALL(BPF_FUNC_probe_read_str));
 }
 
 /* Ensures a map key has a stack address, as required by the helpers. */
@@ -300,6 +339,9 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
       break;
     case IR_LOAD_CTX:
       emit_load_ctx(&e, insn);
+      break;
+    case IR_LOAD_CTX_STR:
+      emit_load_ctx_str(&e, insn);
       break;
     case IR_PROBE_READ:
       emit_probe_read(&e, insn);

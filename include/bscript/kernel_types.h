@@ -20,11 +20,23 @@ typedef enum kernel_field_kind {
   KERNEL_FIELD_UNSUPPORTED,
 } kernel_field_kind;
 
+/*
+ * How a string field is stored. `char comm[16]` is inline: the field address
+ * is the data. `const char *filename` is a pointer: the address must be read
+ * first and the bytes fetched with probe_read_str.
+ */
+typedef enum kernel_string_storage {
+  KERNEL_STRING_NONE = 0,
+  KERNEL_STRING_INLINE,
+  KERNEL_STRING_POINTER,
+} kernel_string_storage;
+
 typedef struct kernel_field {
   kernel_field_kind kind;
   size_t offset; /* byte offset within the trace record or struct */
   size_t size;   /* field width in bytes */
   bool is_signed;
+  kernel_string_storage string_storage;
   char *c_type; /* declared type text, owned; may be NULL */
 } kernel_field;
 

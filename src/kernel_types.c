@@ -24,7 +24,8 @@ sema_type sema_type_from_kernel_field(const kernel_field *field) {
   sema_type type = {.kind = SEMA_TYPE_INT,
                     .size = field->size,
                     .offset = field->offset,
-                    .is_signed = field->is_signed};
+                    .is_signed = field->is_signed,
+                    .string_storage = field->string_storage};
 
   if (field->kind == KERNEL_FIELD_STR)
     type.kind = SEMA_TYPE_STR;
@@ -156,9 +157,13 @@ int kernel_types_parse_format(const char *format, const char *field,
     out->c_type = string_duplicate(decl);
     out->kind = classify_c_type(decl);
 
-    /* char arrays report their declared width; pointers report 8. */
-    if (out->kind == KERNEL_FIELD_STR && out->size == 0)
-      out->size = 16;
+    if (out->kind == KERNEL_FIELD_STR) {
+      /* `char name[N]` is inline, `char *name` needs a probe_read_str. */
+      out->string_storage =
+          strchr(decl, '*') ? KERNEL_STRING_POINTER : KERNEL_STRING_INLINE;
+      if (out->size == 0)
+        out->size = 16;
+    }
 
     status = 0;
     break;

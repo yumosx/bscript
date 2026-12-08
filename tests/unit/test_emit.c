@@ -5,6 +5,8 @@
 
 #include "bpf_program.h"
 #include "ir.h"
+#include "kernel_types.h"
+#include "memory.h"
 #include "parser.h"
 #include "sema.h"
 #include "test_framework.h"
@@ -221,7 +223,116 @@ void test_emit_string_literal_zeroes_slot(test_suite_t *suite) {
   release(f);
 }
 
+/* String field reads use probe_read_str and honour the storage kind. */
+
+typedef struct fake_provider {
+  int storage;
+} fake_provider;
+
+static int fake_tracepoint_field(void *priv, const char *event,
+                                 const char *field, kernel_field *out) {
+  fake_provider *fake = priv;
+
+  (void)event;
+  (void)field;
+
+  out->kind = KERNEL_FIELD_STR;
+  out->offset = 16;
+  out->size = 8;
+  out->string_storage = fake->storage;
+  return 0;
+}
+
+static int fake_struct_field(void *priv, const char *name, const char *field,
+                             kernel_field *out) {
+  (void)priv;
+  (void)name;
+  (void)field;
+  return -2;
+}
+
+static fixture build_with_storage(const char *source, int storage) {
+  fake_provider *fake = xmalloc(sizeof(*fake));
+  kernel_types *types = xcalloc(1, sizeof(*types));
+  fixture f;
+
+  fake->storage = storage;
+  types->priv = fake;
+  types->tracepoint_field = fake_tracepoint_field;
+  types->struct_field = fake_struct_field;
+
+  memset(&f, 0, sizeof(f));
+
+  {
+    lexer_t *lexer = lexer_init((char *)source);
+    parser_t *parser = parser_init(lexer);
+
+    f.program = parse_program(parser);
+    parser_destroy(parser);
+  }
+
+  f.ctx = sema_ctx_create();
+  sema_set_kernel_types(f.ctx, types);
+  sema_analyze(f.ctx, f.program);
+
+  f.prog = ir_program_create(f.program);
+  ir_lower(f.prog, f.ctx);
+  ir_allocate(f.prog);
+
+  f.code = ebpf_new();
+  ir_emit_program(f.code, f.prog, 42);
+
+  free(types);
+  free(fake);
+  return f;
+}
+
+void test_emit_string_pointer_field(test_suite_t *suite) {
+  fixture f = build_with_storage(
+      "probe syscalls:sys_enter_open { s := args->filename; out(\"%s\", s); }",
+      KERNEL_STRING_POINTER);
+  size_t i;
+  bool loaded_address = false;
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(0, f.ctx->error_count);
+
+  /* A pointer field must load the address from the context first. */
+  for (i = 0; i < length(f); i++) {
+    if (f.code->prog[i].code == (BPF_LDX | BPF_SIZE(BPF_DW) | BPF_MEM) &&
+        f.code->prog[i].src_reg == BPF_REG_9 && f.code->prog[i].off == 16)
+      loaded_address = true;
+  }
+
+  ASSERT_TRUE(loaded_address);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_probe_read_str));
+  release(f);
+}
+
+void test_emit_string_inline_field(test_suite_t *suite) {
+  fixture f = build_with_storage(
+      "probe syscalls:sys_enter_open { s := args->filename; out(\"%s\", s); }",
+      KERNEL_STRING_INLINE);
+  size_t i;
+  bool computed_address = false;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  /* An inline field computes ctx + offset instead of loading a pointer. */
+  for (i = 0; i < length(f); i++) {
+    if (f.code->prog[i].code == (BPF_ALU64 | BPF_ADD | BPF_K) &&
+        f.code->prog[i].dst_reg == BPF_REG_3 && f.code->prog[i].imm == 16)
+      computed_address = true;
+  }
+
+  ASSERT_TRUE(computed_address);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_probe_read_str));
+  release(f);
+}
+
 TEST_SUITE(emit_tests) {
+  TEST_CASE(emit_string_pointer_field);
+  TEST_CASE(emit_string_inline_field);
   TEST_CASE(emit_simple_arithmetic);
   TEST_CASE(emit_immediate_load);
   TEST_CASE(emit_jump_offsets);

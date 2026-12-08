@@ -246,9 +246,12 @@ static ir_value *lower_access(lower *l, const node_t *node) {
   ir_insn *insn;
 
   if (left->type == NODE_VAR && strcmp(left->name, "args") == 0) {
-    insn = ir_emit(l->prog, IR_LOAD_CTX, node->pos);
+    insn = ir_emit(l->prog,
+                   type.kind == SEMA_TYPE_STR ? IR_LOAD_CTX_STR : IR_LOAD_CTX,
+                   node->pos);
     insn->imm = (int32_t)type.offset;
     insn->size = type.size;
+    insn->string_storage = type.string_storage;
   } else {
     ir_value *base = lower_expr(l, left);
 
@@ -257,6 +260,7 @@ static ir_value *lower_access(lower *l, const node_t *node) {
     insn->lhs = base;
     insn->imm = (int32_t)type.offset;
     insn->size = type.size;
+    insn->string_storage = type.string_storage;
   }
 
   insn->dst = dst;

@@ -92,6 +92,7 @@ static int system_struct_field(void *priv, const char *struct_name,
 
       if (elem && btf_kind(elem) == BTF_KIND_INT && elem->size == 1) {
         out->kind = KERNEL_FIELD_STR;
+        out->string_storage = KERNEL_STRING_INLINE;
         out->size = array->nelems;
       } else {
         out->kind = KERNEL_FIELD_UNSUPPORTED;
@@ -104,6 +105,7 @@ static int system_struct_field(void *priv, const char *struct_name,
 
       if (target && btf_kind(target) == BTF_KIND_INT && target->size == 1) {
         out->kind = KERNEL_FIELD_STR; /* char * */
+        out->string_storage = KERNEL_STRING_POINTER;
         out->size = member_type->size;
       } else {
         out->kind = KERNEL_FIELD_UNSUPPORTED;
