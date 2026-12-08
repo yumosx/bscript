@@ -21,7 +21,7 @@
 
 #define __pr(_level, _fmt, ...)                                                \
   do {                                                                         \
-    ut_print(_level, "voyant: " _fmt, ##__VA_ARGS__);                          \
+    ut_print(_level, "bscript: " _fmt, ##__VA_ARGS__);                          \
   } while (0)
 
 #define _pr_warn(_fmt, ...) __pr(PRINT_WARN, _fmt, ##__VA_ARGS__)

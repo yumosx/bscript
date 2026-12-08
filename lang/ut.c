@@ -262,7 +262,7 @@ static int base_pr(enum print_level level, const char *format, va_list args) {
         min_level = PRINT_INFO;
       } else {
         fprintf(stderr,
-                "voyant: unrecognized '%s' envvar value: '%s', should be one "
+                "bscript: unrecognized '%s' envvar value: '%s', should be one "
                 "of 'warn', 'debug', or 'info'.\n",
                 env_var, verbosity);
       }

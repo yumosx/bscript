@@ -47,11 +47,11 @@ jobs:
     - name: Check build artifacts
       working-directory: ./lang
       run: |
-        if [ ! -f voyant ]; then
-          echo "Error: voyant binary not found"
+        if [ ! -f bscript ]; then
+          echo "Error: bscript binary not found"
           exit 1
         fi
-        echo "Build successful: voyant binary exists"
+        echo "Build successful: bscript binary exists"
 
   code-style:
     name: Code Style Check

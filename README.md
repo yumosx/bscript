@@ -1,6 +1,6 @@
-# voyant
+# bscript
 
-**voyant is domain specific language based on the eBPF instruction set (insn) and system calls;**
+**bscript is domain specific language based on the eBPF instruction set (insn) and system calls;**
 
 ulike other eBPF tools, it is designed to be lightweight and easy extendable，There are three aspectes that can account for my option;
 
@@ -18,7 +18,7 @@ ulike other eBPF tools, it is designed to be lightweight and easy extendable，T
 git clone
 cd lang
 make
-sudo ./voyant main.vy
+sudo ./bscript main.vy
 ```
 
 ## syntax

@@ -18,7 +18,7 @@ TBINS = test.exe
 	$(CC) $(CFLAGS) -Iinclude -c $< -o $@
 
 all: $(OBJS)
-	$(CC) -o voyant $(OBJS) $(LDFLAGS)
+	$(CC) -o bscript $(OBJS) $(LDFLAGS)
 
 test: $(TOBJS)
 	$(CC) -o $(TBINS) $(TOBJS) $(LDFLAGS)
@@ -28,7 +28,7 @@ ct:
 	rm -f $(TOBJS) $(TBINS)
 
 clean:
-	rm -f $(OBJS) voyant
+	rm -f $(OBJS) bscript
 
 fmt:
 	clang-format -i $(SRCS) $(HEADERS)
