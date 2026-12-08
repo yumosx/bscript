@@ -10,6 +10,7 @@
 #include "log.h"
 #include "memory.h"
 #include "text.h"
+#include "tracefs.h"
 
 /*
  * Kernel type providers for semantic analysis.
@@ -184,14 +185,14 @@ int kernel_types_parse_format(const char *format, const char *field,
 /* Production provider: tracefs half. The BTF half is in kernel_types_btf.c. */
 
 static char *read_tracepoint_format(const char *event) {
-  char *path = NULL;
+  char *relative = NULL;
   char *content;
 
-  if (asprintf(&path, "/sys/kernel/debug/tracing/events/%s/format", event) < 0)
+  if (asprintf(&relative, "events/%s/format", event) < 0)
     return NULL;
 
-  content = file_read_all(path);
-  free(path);
+  content = tracefs_read(relative);
+  free(relative);
   return content;
 }
 
