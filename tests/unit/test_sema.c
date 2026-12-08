@@ -453,11 +453,12 @@ void test_args_outside_tracepoint(test_suite_t *suite) {
 }
 
 void test_args_field_reports_unsupported(test_suite_t *suite) {
+  /* No kernel type provider is installed in this suite. */
   result r = analyze("probe p:e { a := args->len; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_EQ(SEMA_DIAG_UNSUPPORTED, r.ctx->diags[0].category);
-  ASSERT_TRUE(strstr(first_message(r), "tracefs format reader") != NULL);
+  ASSERT_TRUE(strstr(first_message(r), "kernel type provider") != NULL);
   release(r);
 }
 

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "kernel_types.h"
 #include "log.h"
 #include "sema.h"
 #include "text.h"
@@ -17,6 +18,7 @@ static int run(const char *filename, node_t *node) {
   sema_ctx *ctx = sema_ctx_create();
   int status;
 
+  sema_set_kernel_types(ctx, kernel_types_system());
   sema_analyze(ctx, node);
   sema_diag_print(ctx, filename, stderr);
 

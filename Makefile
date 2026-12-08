@@ -19,7 +19,7 @@ TEST_SOURCES := $(wildcard $(TEST_DIR)/unit/*.c)
 TEST_OBJECTS := $(patsubst $(TEST_DIR)/%.c,$(BUILD_DIR)/tests/%.o,$(TEST_SOURCES) $(TEST_DIR)/support/test_framework.c)
 TEST_DEPS := $(TEST_OBJECTS:.o=.d)
 TEST_TARGETS := $(patsubst $(TEST_DIR)/unit/%.c,$(BUILD_DIR)/tests/%,$(TEST_SOURCES))
-TEST_LIBS := $(BUILD_DIR)/obj/lexer.o $(BUILD_DIR)/obj/parser.o $(BUILD_DIR)/obj/ast.o $(BUILD_DIR)/obj/memory.o $(BUILD_DIR)/obj/vector.o $(BUILD_DIR)/obj/text.o $(BUILD_DIR)/obj/log.o $(BUILD_DIR)/obj/sema.o $(BUILD_DIR)/obj/sema_check.o
+TEST_LIBS := $(BUILD_DIR)/obj/lexer.o $(BUILD_DIR)/obj/parser.o $(BUILD_DIR)/obj/ast.o $(BUILD_DIR)/obj/memory.o $(BUILD_DIR)/obj/vector.o $(BUILD_DIR)/obj/text.o $(BUILD_DIR)/obj/log.o $(BUILD_DIR)/obj/sema.o $(BUILD_DIR)/obj/sema_check.o $(BUILD_DIR)/obj/kernel_types.o
 
 FORMAT_SOURCES := $(SOURCES) $(wildcard include/bscript/*.h) $(TEST_SOURCES) $(wildcard $(TEST_DIR)/support/*.c) $(wildcard $(TEST_DIR)/include/*.h)
 PUBLIC_HEADERS := $(wildcard include/bscript/*.h) $(wildcard $(TEST_DIR)/include/*.h)

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "kernel_types.h"
 #include "log.h"
 #include "memory.h"
 #include "sema_internal.h"
@@ -89,7 +90,28 @@ static void error(analyzer *a, source_pos_t pos, const char *format, ...) {
   sema_report(a->ctx, SEMA_DIAG_ERROR, SEMA_DIAG_SCRIPT, pos, "%s", message);
 }
 
-static void unsupported(analyzer *a, source_pos_t pos, const char *message) {
+static void unsupported(analyzer *a, source_pos_t pos, const char *format, ...)
+    __attribute__((format(printf, 3, 4)));
+
+static void unsupported(analyzer *a, source_pos_t pos, const char *format,
+                        ...) {
+  va_list arguments, copy;
+  char message[512];
+  int length;
+
+  va_start(arguments, format);
+  va_copy(copy, arguments);
+  length = vsnprintf(NULL, 0, format, copy);
+  va_end(copy);
+  if (length < 0) {
+    va_end(arguments);
+    return;
+  }
+  if ((size_t)length >= sizeof(message))
+    length = sizeof(message) - 1;
+  vsnprintf(message, (size_t)length + 1, format, arguments);
+  va_end(arguments);
+
   sema_report(a->ctx, SEMA_DIAG_ERROR, SEMA_DIAG_UNSUPPORTED, pos, "%s",
               message);
 }
@@ -381,6 +403,11 @@ static sema_type analyze_var(analyzer *a, const node_t *var) {
   }
 
   symbol->used = true;
+
+  /* A variable whose initializer failed is already reported. */
+  if (symbol->type.kind == SEMA_TYPE_ERROR)
+    return record(a, var, sema_type_error);
+
   return record_borrowed(a, var, &symbol->type);
 }
 
@@ -428,6 +455,76 @@ static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
   return record_borrowed(a, ref, &map->value);
 }
 
+static void environment_error(analyzer *a, source_pos_t pos, const char *format,
+                              ...) __attribute__((format(printf, 3, 4)));
+
+static void environment_error(analyzer *a, source_pos_t pos, const char *format,
+                              ...) {
+  va_list arguments, copy;
+  char message[512];
+  int length;
+
+  va_start(arguments, format);
+  va_copy(copy, arguments);
+  length = vsnprintf(NULL, 0, format, copy);
+  va_end(copy);
+  if (length < 0) {
+    va_end(arguments);
+    return;
+  }
+  if ((size_t)length >= sizeof(message))
+    length = sizeof(message) - 1;
+  vsnprintf(message, (size_t)length + 1, format, arguments);
+  va_end(arguments);
+
+  sema_report(a->ctx, SEMA_DIAG_ERROR, SEMA_DIAG_ENVIRONMENT, pos, "%s",
+              message);
+}
+
+/* Resolves one field through the injected kernel type provider. */
+static sema_type resolve_field(analyzer *a, const node_t *expr,
+                               const char *container, const char *field,
+                               bool is_tracepoint) {
+  const kernel_types *types = a->ctx->kernel_types;
+  kernel_field info = {0};
+  sema_type type;
+  int status;
+
+  if (!types) {
+    unsupported(a, expr->pos,
+                "field typing needs a kernel type provider (tracefs/BTF); "
+                "none is configured");
+    return record(a, expr, sema_type_error);
+  }
+
+  if (is_tracepoint)
+    status = types->tracepoint_field(types->priv, container, field, &info);
+  else
+    status = types->struct_field(types->priv, container, field, &info);
+
+  if (status == -1) {
+    environment_error(a, expr->pos, "cannot read kernel type info for '%s'",
+                      container);
+    return record(a, expr, sema_type_error);
+  }
+
+  if (status != 0) {
+    error(a, expr->pos, "'%s' has no field named '%s'", container, field);
+    return record(a, expr, sema_type_error);
+  }
+
+  if (info.kind == KERNEL_FIELD_UNSUPPORTED) {
+    unsupported(a, expr->pos, "field '%s' of '%s' has unsupported type '%s'",
+                field, container, info.c_type ? info.c_type : "unknown");
+    free(info.c_type);
+    return record(a, expr, sema_type_error);
+  }
+
+  type = sema_type_from_kernel_field(&info);
+  free(info.c_type);
+  return record(a, expr, type);
+}
+
 static sema_type analyze_access(analyzer *a, const node_t *expr) {
   const node_t *left = expr->expr.left;
   const node_t *field = expr->expr.right;
@@ -444,11 +541,7 @@ static sema_type analyze_access(analyzer *a, const node_t *expr) {
       return record(a, expr, sema_type_error);
     }
 
-    /* The tracefs format lookup belongs to the environment layer. */
-    unsupported(a, expr->pos,
-                "args->field typing needs the tracefs format reader, which is "
-                "not wired into semantic analysis yet");
-    return record(a, expr, sema_type_error);
+    return resolve_field(a, expr, a->probe->probe.name, field->name, true);
   }
 
   {
@@ -464,10 +557,7 @@ static sema_type analyze_access(analyzer *a, const node_t *expr) {
       return record(a, expr, sema_type_error);
     }
 
-    unsupported(a, expr->pos,
-                "struct field typing needs the BTF reader, which is not wired "
-                "into semantic analysis yet");
-    return record(a, expr, sema_type_error);
+    return resolve_field(a, expr, base.pointee, field->name, false);
   }
 }
 
@@ -658,14 +748,15 @@ static void analyze_declaration(analyzer *a, const node_t *decl) {
     return;
   }
 
-  if (value.kind == SEMA_TYPE_ERROR)
-    return;
-
   if (value.kind == SEMA_TYPE_VOID) {
     error(a, decl->dec.expr->pos, "this call has no value to assign");
-    return;
+    value = sema_type_error;
   }
 
+  /*
+   * A failed initializer still introduces the name with an error type, so the
+   * references that follow do not each report a second "undefined variable".
+   */
   symbol = sema_scope_declare(a->scope, target->name, SEMA_SYMBOL_VAR, value,
                               target->pos);
   (void)symbol;

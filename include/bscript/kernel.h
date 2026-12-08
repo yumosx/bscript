@@ -92,4 +92,10 @@ extern int bpf_probe_attach(ebpf_t *e, int id);
 extern int bpf_kprobe_attach(ebpf_t *ctx, int id);
 extern btf_t *btf_load_vmlinux();
 extern int btf_get_field_off(const char *struct_name, const char *field_name);
+
+/* Type inspection used by the semantic analysis kernel type provider. */
+extern const struct btf_type *btf__type_by_id(const btf_t *btf, __u32 type_id);
+extern const char *btf__name_by_offset(const btf_t *btf, __u32 offset);
+extern __s32 btf__find_by_name_kind(const btf_t *btf, const char *type_name,
+                                    __u32 kind);
 #endif

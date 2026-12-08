@@ -33,6 +33,8 @@ typedef enum sema_type_kind {
 typedef struct sema_type {
   sema_type_kind kind;
   size_t size;   /* semantic size in bytes; 0 for INT/VOID/ERROR */
+  size_t offset; /* field byte offset within its record or struct */
+  bool is_signed;
   char *pointee; /* SEMA_TYPE_PTR: BTF struct name, owned */
 } sema_type;
 
@@ -115,6 +117,12 @@ typedef struct sema_ctx {
   size_t diag_count;
   size_t diag_capacity;
   size_t error_count;
+
+  /*
+   * Kernel type provider for args->field and struct field access. Opaque here
+   * to keep sema.h independent of the kernel layer; see kernel_types.h.
+   */
+  const void *kernel_types;
 } sema_ctx;
 
 sema_ctx *sema_ctx_create(void);
