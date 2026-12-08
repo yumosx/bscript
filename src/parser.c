@@ -648,6 +648,60 @@ static node_t *parse_block(parser_t *parser) {
 
 /* Program items */
 
+/*
+ * `map enter : hash<int, str>;` declares a global map. `map` is recognised by
+ * context, not as a keyword, so a variable named `map` keeps working.
+ */
+static bool at_map_declaration(const parser_t *parser) {
+  return at(parser, TOKEN_IDENT) &&
+         strcmp(token_literal(current(parser)), "map") == 0 &&
+         next_type(parser) == TOKEN_IDENT;
+}
+
+static node_t *parse_map_declaration(parser_t *parser) {
+  source_pos_t pos = current(parser)->pos;
+  char *name = NULL, *kind = NULL, *key = NULL, *value = NULL;
+
+  shift(parser); /* 'map' */
+
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name)
+    return NULL;
+
+  if (!expect_token(parser, TOKEN_COLON))
+    goto error;
+
+  kind = take_literal(parser, TOKEN_IDENT);
+  if (!kind)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_LT))
+    goto error;
+
+  key = take_literal(parser, TOKEN_IDENT);
+  if (!key)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_COMMA))
+    goto error;
+
+  value = take_literal(parser, TOKEN_IDENT);
+  if (!value)
+    goto error;
+
+  if (!expect_token(parser, TOKEN_GT) || !expect_token(parser, TOKEN_SEMICOLON))
+    goto error;
+
+  return node_map_decl_new(name, kind, key, value, pos);
+
+error:
+  free(name);
+  free(kind);
+  free(key);
+  free(value);
+  return NULL;
+}
+
 static node_t *parse_special_block(parser_t *parser) {
   char *name = string_duplicate(token_literal(current(parser)));
   node_t *stmts;
@@ -734,8 +788,12 @@ static node_t *parse_item(parser_t *parser) {
   case TOKEN_BEGIN:
   case TOKEN_END:
     return parse_special_block(parser);
+  case TOKEN_IDENT:
+    if (at_map_declaration(parser))
+      return parse_map_declaration(parser);
+    /* fall through */
   default:
-    set_unexpected(parser, "probe, kprobe, BEGIN, or END");
+    set_unexpected(parser, "map, probe, kprobe, BEGIN, or END");
     return NULL;
   }
 }

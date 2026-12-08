@@ -204,6 +204,12 @@ static void dump_node(text_buffer_t *buffer, const node_t *node) {
     dump_list(buffer, node->map.args);
     buffer_append(buffer, ")");
     break;
+  case NODE_MAP_DECL:
+    buffer_append(buffer, "(map-decl $%s %s %s %s)", string_name(node->name),
+                  string_name(node->map_decl.kind),
+                  string_name(node->map_decl.key_type),
+                  string_name(node->map_decl.value_type));
+    break;
   case NODE_CALL:
     buffer_append(buffer, "(call %s", string_name(node->name));
     dump_list(buffer, node->call.args);
@@ -346,6 +352,17 @@ static void run_error_case(const error_case_t *test_case) {
 }
 
 static const script_case_t script_cases[] = {
+    {"map_declaration", "map enter : hash<int, str>;\nprobe p:e { }",
+     "(map-decl $enter hash int str) (probe \"p/e\")"},
+
+    {"map_declaration_shared",
+     "map enter : hash<int, str>;\n"
+     "probe a:b { enter[pid()] := args->filename; }\n"
+     "probe c:d { out(\"%s\", enter[pid()]); }",
+     "(map-decl $enter hash int str) "
+     "(probe \"a/b\" (decl (map $enter (call pid)) (access $args $filename))) "
+     "(probe \"c/d\" (call out \"%s\" (map $enter (call pid))))"},
+
     {"probe_only", "probe net:net_dev_start_xmit { }",
      "(probe \"net/net_dev_start_xmit\")"},
 

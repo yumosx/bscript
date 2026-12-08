@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <sys/types.h>
 
+#include "lexer.h"
 #include "op.h"
 
 /*
@@ -37,6 +38,8 @@
  *   NODE_CAST                        cast.name, cast.value
  *   NODE_VAR, NODE_STR               name
  *   NODE_INT                         integer
+ *   NODE_MAP_DECL                    name, map_decl.kind, map_decl.key_type,
+ *                                    map_decl.value_type, map_decl.pos
  *
  * NODE_SCRIPT, NODE_PROBE_PRED, NODE_PREFIX_EXPR, NODE_LOGAND and NODE_LOGOR
  * are reserved for later stages; the current parser never produces them.
@@ -63,6 +66,7 @@ typedef enum node_type {
   NODE_STR,
   NODE_INT,
   NODE_CAST,
+  NODE_MAP_DECL,
 } node_type;
 
 typedef struct node_t node_t;
@@ -115,6 +119,17 @@ typedef struct dec_t {
   node_t *var;
   node_t *expr;
 } dec_t;
+
+/*
+ * A top-level map declaration: `map enter : hash<int, str>;`.
+ * The parser keeps the type names verbatim; semantic analysis resolves them.
+ */
+typedef struct map_decl_t {
+  char *kind;
+  char *key_type;
+  char *value_type;
+  source_pos_t pos;
+} map_decl_t;
 
 typedef enum loc_t {
   LOC_NOWHERE,
@@ -187,6 +202,7 @@ struct node_t {
     rec_t rec;
     cast_t cast;
     assign_t assign;
+    map_decl_t map_decl;
     size_t integer;
   };
 
@@ -209,6 +225,8 @@ extern node_t *node_rec_new(node_t *args);
 extern node_t *node_assign_new(node_t *left, node_t *expr);
 extern node_t *node_dec_new(node_t *var, node_t *expr);
 extern node_t *node_cast_new(char *name, char *value);
+extern node_t *node_map_decl_new(char *name, char *kind, char *key_type,
+                                 char *value_type, source_pos_t pos);
 
 extern void free_node(node_t *node);
 extern void free_node_list(node_t *node);
