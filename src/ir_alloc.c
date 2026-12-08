@@ -34,8 +34,8 @@ static bool is_scalar_candidate(const ir_value *v) {
   if (v->loc_kind == IR_LOC_IMM)
     return false;
 
-  /* Record fields already have a fixed stack offset from the layout. */
-  if (v->loc_kind == IR_LOC_STACK && v->offset != 0)
+  /* Record fields live in the shared staging area, never in registers. */
+  if (v->is_record)
     return false;
 
   if (is_aggregate(v))
@@ -61,21 +61,37 @@ static size_t slot_size(const ir_value *v) {
  */
 static void layout_stack(ir_program *prog) {
   int16_t top = 0;
+  int16_t record_base = 0;
   size_t i;
+
+  /*
+   * Reserve the record staging area first: one area sized for the largest
+   * record in this probe, shared by every out() call.
+   */
+  for (i = 0; i < prog->value_count; i++) {
+    ir_value *v = prog->values[i];
+
+    if (v->is_record && v->offset > record_base)
+      record_base = v->offset;
+  }
+
+  if (record_base) {
+    top = record_base;
+
+    /* Translate record-relative offsets into frame offsets. */
+    for (i = 0; i < prog->value_count; i++) {
+      ir_value *v = prog->values[i];
+
+      if (v->is_record)
+        v->offset = (int16_t)(-v->offset);
+    }
+  }
 
   for (i = 0; i < prog->value_count; i++) {
     ir_value *v = prog->values[i];
 
-    if (v->loc_kind == IR_LOC_IMM || v->loc_kind == IR_LOC_REG)
+    if (v->loc_kind == IR_LOC_IMM || v->loc_kind == IR_LOC_REG || v->is_record)
       continue;
-
-    /* Records already carry their offset from the record layout. */
-    if (v->loc_kind == IR_LOC_STACK && v->offset != 0) {
-      int16_t end = -v->offset;
-      if (end > top)
-        top = end;
-      continue;
-    }
 
     top += (int16_t)slot_size(v);
     v->loc_kind = IR_LOC_STACK;

@@ -280,6 +280,23 @@ static ir_value *lower_map_ref(lower *l, const node_t *node) {
   return dst;
 }
 
+/* Looks up a map using an already-lowered key. */
+static ir_value *lower_map_lookup_with_key(lower *l, const node_t *node,
+                                           ir_value *key) {
+  sema_map *decl = sema_find_map(l->ctx, node->name);
+  ir_value *dst = lower_temp(l, node);
+  ir_insn *insn;
+
+  ir_use(l->prog, key);
+
+  insn = ir_emit(l->prog, IR_MAP_LOOKUP, node->pos);
+  insn->dst = dst;
+  insn->lhs = key;
+  insn->map = ir_program_map(l->prog, decl);
+  ir_define(l->prog, dst);
+  return dst;
+}
+
 static ir_value *lower_expr(lower *l, const node_t *node) {
   if (!node)
     return NULL;
@@ -336,6 +353,11 @@ static void lower_declaration(lower *l, const node_t *stmt) {
   lower_assign_value(l, dst, src, stmt->pos);
 }
 
+/*
+ * Record fields are tagged with their offset inside the record, not with a
+ * frame offset. The allocator places the whole staging area once and rewrites
+ * these offsets, which keeps literals and variables from overlapping it.
+ */
 static void lower_output(lower *l, const node_t *call) {
   const sema_record *record = sema_find_record(l->ctx, call);
   size_t i;
@@ -343,7 +365,6 @@ static void lower_output(lower *l, const node_t *call) {
   if (!record)
     return; /* sema already rejected the call */
 
-  /* Each field is evaluated and stored at its record offset. */
   for (i = 0; i < record->count; i++) {
     const sema_record_field *field = &record->fields[i];
     ir_value *src = lower_expr(l, field->arg);
@@ -351,7 +372,8 @@ static void lower_output(lower *l, const node_t *call) {
     ir_insn *insn;
 
     dst->loc_kind = IR_LOC_STACK;
-    dst->offset = -(int16_t)(field->offset + field->size);
+    dst->offset = (int16_t)(field->offset + field->size); /* record-relative */
+    dst->is_record = true;
 
     ir_use(l->prog, src);
 
@@ -367,7 +389,8 @@ static void lower_output(lower *l, const node_t *call) {
     ir_insn *insn = ir_emit(l->prog, IR_EMIT, call->pos);
 
     base->loc_kind = IR_LOC_STACK;
-    base->offset = -(int16_t)record->size;
+    base->offset = (int16_t)record->size; /* record-relative base */
+    base->is_record = true;
 
     insn->lhs = base;
     insn->size = record->size;
@@ -435,9 +458,13 @@ static void lower_stmt(lower *l, const node_t *stmt) {
   }
   case NODE_EXPR:
     if (stmt->expr.opcode == OP_METHOD) {
-      /* count(): lookup, then increment the value in place. */
+      /*
+       * count(): the key is evaluated once and shared by the lookup and the
+       * update, otherwise comm() would be read twice into different slots.
+       */
       const node_t *map_node = stmt->expr.left;
-      ir_value *current = lower_map_ref(l, map_node);
+      ir_value *key = lower_expr(l, map_node->map.args);
+      ir_value *current = lower_map_lookup_with_key(l, map_node, key);
       ir_value *one = ir_new_imm(l->prog, 1);
       ir_value *next = lower_temp(l, stmt);
       sema_map *decl = sema_find_map(l->ctx, map_node->name);
@@ -452,8 +479,9 @@ static void lower_stmt(lower *l, const node_t *stmt) {
       insn->imm = 0x00; /* BPF_ADD */
       ir_define(l->prog, next);
 
+      ir_use(l->prog, key);
       insn = ir_emit(l->prog, IR_MAP_UPDATE, stmt->pos);
-      insn->lhs = lower_expr(l, map_node->map.args);
+      insn->lhs = key;
       insn->rhs = next;
       insn->map = ir_program_map(l->prog, decl);
       ir_use(l->prog, next);

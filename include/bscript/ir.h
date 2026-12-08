@@ -36,6 +36,12 @@ typedef struct ir_value {
   const char *name;     /* variable name, borrowed; NULL for temporaries */
   int def_index;        /* defining instruction, -1 when not computed yet */
   int last_use;         /* last reading instruction */
+
+  /*
+   * Set for out() record fields: `offset` is record-relative until the
+   * allocator translates it into a frame offset in the staging area.
+   */
+  bool is_record;
 } ir_value;
 
 typedef enum ir_op {

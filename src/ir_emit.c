@@ -212,10 +212,18 @@ static void emit_probe_read(emitter *e, const ir_insn *insn) {
   ebpf_emit(e->code, CALL(BPF_FUNC_probe_read_kernel));
 }
 
+/* Ensures a map key has a stack address, as required by the helpers. */
+static void materialize_key(emitter *e, const ir_value *key) {
+  /* Aggregates already live in a stack slot; only scalars need a spill. */
+  if (key->loc_kind == IR_LOC_STACK && key->type.kind == SEMA_TYPE_STR)
+    return;
+
+  load_reg(e, key, SCRATCH);
+  ebpf_emit(e->code, STXDW(BPF_REG_10, key->offset, SCRATCH));
+}
+
 static void emit_map_lookup(emitter *e, const ir_insn *insn) {
-  /* The key must be a stack address for the helper. */
-  load_reg(e, insn->lhs, SCRATCH);
-  ebpf_emit(e->code, STXDW(BPF_REG_10, insn->lhs->offset, SCRATCH));
+  materialize_key(e, insn->lhs);
 
   ebpf_emit_mapld(e->code, BPF_REG_1, insn->map->fd);
   ebpf_emit(e->code, MOV(BPF_REG_2, BPF_REG_10));
@@ -229,8 +237,7 @@ static void emit_map_lookup(emitter *e, const ir_insn *insn) {
 }
 
 static void emit_map_update(emitter *e, const ir_insn *insn) {
-  load_reg(e, insn->lhs, SCRATCH);
-  ebpf_emit(e->code, STXDW(BPF_REG_10, insn->lhs->offset, SCRATCH));
+  materialize_key(e, insn->lhs);
 
   if (insn->rhs->loc_kind == IR_LOC_STACK &&
       insn->rhs->type.kind == SEMA_TYPE_STR) {

@@ -1,48 +1,133 @@
 #include "main.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "backend.h"
+#include "kernel.h"
 #include "kernel_types.h"
 #include "log.h"
-#include "sema.h"
+#include "memory.h"
 #include "text.h"
 
+static int dump_ir = 0;
+static int load_programs = 0;
+static int term_sig = 0;
+
+static void term(int sig) {
+  term_sig = sig;
+}
+
 /*
- * The pipeline stops after semantic analysis: the IR and code generation are
- * still being redesigned. Warnings are printed even on success, errors stop
- * the compilation before any eBPF program is built.
+ * Compiles every probe. With --load the programs are created and attached;
+ * otherwise the pipeline stops after emission, which is the default so the
+ * compiler stays usable on hosts without eBPF privileges.
  */
 static int run(const char *filename, node_t *node) {
   sema_ctx *ctx = sema_ctx_create();
-  int status;
+  backend b = {.perf_fd = -1};
+  node_t *item;
+  size_t probe_index = 0;
+  int status = EXIT_SUCCESS;
 
   sema_set_kernel_types(ctx, kernel_types_system());
   sema_analyze(ctx, node);
   sema_diag_print(ctx, filename, stderr);
 
-  status = ctx->error_count ? EXIT_FAILURE : EXIT_SUCCESS;
-  if (!ctx->error_count)
-    log_error("%s: semantic analysis passed; code generation is not "
-              "implemented yet\n",
-              filename);
+  if (ctx->error_count) {
+    sema_ctx_destroy(ctx);
+    return EXIT_FAILURE;
+  }
 
+  backend_init(&b, ctx, -1);
+
+  if (load_programs && backend_create_maps(&b, ctx) != 0) {
+    backend_destroy(&b);
+    sema_ctx_destroy(ctx);
+    return EXIT_FAILURE;
+  }
+
+  LIST_FOR_EACH(item, node) {
+    ebpf_t *code;
+
+    if (item->type == NODE_MAP_DECL)
+      continue;
+
+    code = ebpf_new();
+    backend_compile_probe(&b, item, probe_index, code);
+
+    if (dump_ir) {
+      ir_program *prog = ir_program_create(item);
+
+      ir_lower_indexed(prog, ctx, probe_index);
+      ir_allocate(prog);
+      ir_dump(prog, stdout);
+      ir_program_destroy(prog);
+    }
+
+    if (load_programs) {
+      int id = 0;
+
+      if (item->type == NODE_PROBE)
+        id = bpf_get_probe_id(item->probe.name);
+      else if (item->type == NODE_KPROBE)
+        id = bpf_get_kprobe_id(item->probe.name);
+
+      if (item->type == NODE_PROBE)
+        bpf_probe_attach(code, id);
+      else if (item->type == NODE_KPROBE)
+        bpf_kprobe_attach(code, id);
+      else
+        bpf_test_attach(code);
+    }
+
+    free(code);
+    probe_index++;
+  }
+
+  if (load_programs) {
+    evpipe_t *evp = xcalloc(1, sizeof(*evp));
+
+    evpipe_init(evp, 4 << 10);
+    siginterrupt(SIGINT, 1);
+    signal(SIGINT, term);
+    evpipe_loop(evp, &term_sig, -1);
+    free(evp);
+  } else if (!dump_ir) {
+    log_info("%s: compiled %zu probe(s); use --load to run\n", filename,
+             probe_index);
+  }
+
+  backend_destroy(&b);
   sema_ctx_destroy(ctx);
   return status;
 }
 
 int main(int argc, char **argv) {
-  char *filename, *input;
+  char *filename = NULL, *input;
   lexer_t *lexer;
   parser_t *parser;
   node_t *node;
   int status;
+  int i;
 
-  if (argc != 2)
-    fatal("usage: %s <script.bs>\n", argv[0]);
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--dump-ir") == 0) {
+      dump_ir = 1;
+    } else if (strcmp(argv[i], "--load") == 0) {
+      load_programs = 1;
+    } else if (argv[i][0] == '-') {
+      fatal("unknown option: %s\n", argv[i]);
+    } else {
+      filename = argv[i];
+    }
+  }
 
-  filename = argv[1];
+  if (!filename)
+    fatal("usage: %s [--dump-ir] [--load] <script.bs>\n", argv[0]);
+
   input = file_read_all(filename);
   if (!input)
     return EXIT_FAILURE;
