@@ -132,11 +132,7 @@ void ir_allocate(ir_program *prog);
 /* Debug rendering used by tests and by --dump-ir. */
 void ir_dump(const ir_program *prog, FILE *stream);
 
-/* Emits the probe as eBPF instructions; perf_fd is the perf event array. */
-void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd);
-
-/* Variant that emits ring buffer output when ring_fd >= 0. */
-void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
-                        int ring_fd);
+/* Emits the probe as eBPF instructions; ring_fd is the ring buffer map. */
+void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd);
 
 #endif

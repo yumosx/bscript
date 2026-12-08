@@ -114,7 +114,7 @@ typedef enum ir_op {
   IR_MAP_DELETE, /* map_delete(map, key)             */
   IR_HELPER,     /* 调用内核 helper，args 在 R1–R5   */
   IR_PROBE_READ, /* 从内核地址读 size 字节到栈槽     */
-  IR_EMIT,       /* 把 record 槽位 perf 输出        */
+  IR_EMIT,       /* 把 record 槽位写入 ring buffer    */
 } ir_op;
 
 typedef struct ir_insn {
@@ -308,16 +308,20 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 - 或者接受非精确计数并在文档注明。
 - 推荐前者，代价是用户态读取逻辑要处理 per-cpu 值数组。
 
-### 6.4 perf event 输出
+### 6.4 ring buffer 输出
 
-`out()` 的输出链路：
+`out()` 的输出链路（与 bpftrace 一致）：
 
-1. lowering 按 `sema_record` 把字段写入 record 暂存区。
-2. `IR_EMIT` 发射 `bpf_perf_event_output(ctx, perf_map, flags, record, size)`。
-3. `perf_map` 是全局唯一的 `PERF_EVENT_ARRAY`，由 `evpipe_init()` 创建，
-   fd 在 runtime build 时注入。
-4. 用户态用 `sema_record` 的 `offset/size/conversion` 解码，因此
-   `sema_record` 必须存活到运行时，不能只用于编译期。
+1. lowering 按 `sema_record` 把字段写入 record 暂存区，头部带 8 字节
+   call id。
+2. `IR_EMIT` 发射 `bpf_ringbuf_output(ring_map, record, size, 0)`。
+3. `ring_map` 是全局唯一的 `BPF_MAP_TYPE_RINGBUF`，由
+   `ring_output_init()` 创建，fd 在 runtime build 时注入。
+4. 用户态用 libbpf 的 `ring_buffer__poll` 读取，按 call id 选择格式串，
+   再用 `sema_record` 的 `offset/size/conversion` 解码。
+
+选择 ring buffer 而非 perf event array 的原因：它不依赖 perf_event，
+在限制 `PERF_COUNT_SW_BPF_OUTPUT` 的环境（如部分容器内核）也能工作。
 
 ### 6.5 tracepoint 与 kprobe 的参数来源
 
@@ -341,7 +345,7 @@ jne      r0, 0, +1           ; 空指针检查不可省略
    b. 解析 traceid（tracepoint 读 id 文件，kprobe 注册 kprobe event）
    c. bpf_prog_load()，失败时打印 verifier 日志
    d. attach 到 perf event
-4. evpipe_loop()，用户态按 sema_record 解码
+4. ring_output_loop()，用户态按 call id 与 sema_record 解码
 5. END 中引用的 map 在退出时 dump
 ```
 
@@ -370,7 +374,7 @@ map 必须先于程序加载创建，因为指令里要烧入 fd。
 3. emission 与跳转回填，输出指令流文本。
 4. helper 调用（pid/comm 等）与调用边界规则。
 5. map 创建、lookup/update、`count()`。
-6. `out()` 记录打包与 perf 输出。
+6. `out()` 记录打包与 ring buffer 输出。
 7. tracepoint/kprobe 字段读取与 `if/unroll`。
 8. 运行时构建与用户态解码接通。
 

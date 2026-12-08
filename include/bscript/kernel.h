@@ -85,7 +85,6 @@ extern int bpf_map_update(int fd, void *key, void *val, int flags);
 extern int bpf_map_lookup(int fd, void *key, void *val);
 extern int bpf_map_next(int fd, void *key, void *next_key);
 extern int bpf_read_field(field_t *field);
-extern int bpf_test_attach(ebpf_t *e);
 extern int bpf_get_probe_id(char *name);
 extern int bpf_get_kprobe_id(char *name);
 extern int bpf_probe_attach(ebpf_t *e, int id);

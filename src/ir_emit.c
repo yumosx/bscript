@@ -306,37 +306,23 @@ static void emit_map_update(emitter *e, const ir_insn *insn) {
   ebpf_emit(e->code, CALL(BPF_FUNC_map_update_elem));
 }
 
-static void emit_output(emitter *e, const ir_insn *insn, int perf_fd) {
-  ebpf_emit(e->code, MOV(BPF_REG_1, CTX));
-  ebpf_emit_mapld(e->code, BPF_REG_2, perf_fd);
-  ebpf_emit(e->code, MOV_IMM(BPF_REG_3, -1)); /* BPF_F_CURRENT_CPU */
-  ebpf_emit(e->code, MOV(BPF_REG_4, BPF_REG_10));
-  ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_4, insn->lhs->offset));
-  ebpf_emit(e->code, MOV_IMM(BPF_REG_5, insn->size));
-  ebpf_emit(e->code, CALL(BPF_FUNC_perf_event_output));
-}
-
 /*
  * Ring buffer output: bpf_ringbuf_output(map, data, size, 0). The first eight
  * bytes of the payload carry the out() call index so user space can pick the
  * right format string.
  */
-static void emit_ring_output(emitter *e, const ir_insn *insn, int ring_fd,
-                             size_t call_id) {
+static void emit_ring_output(emitter *e, const ir_insn *insn, int ring_fd) {
   ebpf_emit_mapld(e->code, BPF_REG_1, ring_fd);
   ebpf_emit(e->code, MOV(BPF_REG_2, BPF_REG_10));
   ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_2, insn->lhs->offset));
   ebpf_emit(e->code, MOV_IMM(BPF_REG_3, insn->size)); /* includes the header */
   ebpf_emit(e->code, MOV_IMM(BPF_REG_4, 0));
-  (void)call_id;
   ebpf_emit(e->code, CALL(BPF_FUNC_ringbuf_output));
 }
 
-void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
-                        int ring_fd) {
+void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
   emitter e = {.code = code, .prog = prog};
   size_t i;
-  size_t call_id = 0;
 
   ebpf_emit(code, MOV(CTX, BPF_REG_1)); /* save the probe context */
 
@@ -395,10 +381,7 @@ void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
       emit_map_update(&e, insn);
       break;
     case IR_EMIT:
-      if (ring_fd >= 0)
-        emit_ring_output(&e, insn, ring_fd, call_id++);
-      else
-        emit_output(&e, insn, perf_fd);
+      emit_ring_output(&e, insn, ring_fd);
       break;
     case IR_JMP:
     case IR_JMP_FALSE:
@@ -445,8 +428,4 @@ void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
 
   free(e.label_pos);
   free(e.jump_at);
-}
-
-void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
-  ir_emit_program_ex(code, prog, perf_fd, -1);
 }
