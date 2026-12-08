@@ -18,7 +18,7 @@
 #include "bpf_sys.h"
 #include "log.h"
 #include "memory.h"
-#include "text.h"
+#include "tracefs.h"
 
 long perf_event_open(struct perf_event_attr *hw_event, pid_t pid, int cpu,
                      int group_fd, unsigned long flags) {
@@ -208,45 +208,29 @@ int attach_probe(ebpf_t *ctx, int id) {
 }
 
 /*
- * Resolves a tracepoint id through tracefs. The classic location is under
- * debugfs; modern kernels also mount tracefs directly at /sys/kernel/tracing,
- * which works when debugfs is not mounted at all.
+ * Resolves a tracepoint id through tracefs.
  *
  * A missing tracepoint returns -1 without a message: the caller knows the probe
  * name, and a probe that cannot attach must not end the process, because BEGIN
  * and END still have to run.
  */
 int bpf_get_probe_id(const char *name) {
-  static const char *roots[] = {"/sys/kernel/debug/tracing",
-                                "/sys/kernel/tracing"};
-  size_t i;
+  char *relative = NULL;
+  char *text;
+  long id;
 
-  for (i = 0; i < ARRAY_SIZE(roots); i++) {
-    char *path = NULL;
-    char *text;
-    long id;
+  if (asprintf(&relative, "events/%s/id", name) < 0)
+    return -1;
 
-    if (asprintf(&path, "%s/events/%s/id", roots[i], name) < 0)
-      return -1;
+  text = tracefs_read(relative);
+  free(relative);
 
-    /* Checked first so a missing tracefs root stays silent. */
-    if (access(path, R_OK) != 0) {
-      free(path);
-      continue;
-    }
+  if (!text)
+    return -1;
 
-    text = file_read_all(path);
-    free(path);
-
-    if (!text)
-      continue;
-
-    id = strtol(text, NULL, 0);
-    free(text);
-    return (int)id;
-  }
-
-  return -1;
+  id = strtol(text, NULL, 0);
+  free(text);
+  return (int)id;
 }
 
 int bpf_get_kprobe_id(char *func) {

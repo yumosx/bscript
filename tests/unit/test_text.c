@@ -10,6 +10,7 @@ void test_unescape(test_suite_t *suite);
 void test_unescape_trailing_backslash(test_suite_t *suite);
 void test_read_file(test_suite_t *suite);
 void test_read_missing_file(test_suite_t *suite);
+void test_read_pseudo_file_with_zero_size(test_suite_t *suite);
 void test_open_format(test_suite_t *suite);
 
 TEST_SUITE(text_tests) {
@@ -18,6 +19,7 @@ TEST_SUITE(text_tests) {
   TEST_CASE(unescape_trailing_backslash);
   TEST_CASE(read_file);
   TEST_CASE(read_missing_file);
+  TEST_CASE(read_pseudo_file_with_zero_size);
   TEST_CASE(open_format);
 }
 
@@ -73,6 +75,20 @@ void test_read_file(test_suite_t *suite) {
 
 void test_read_missing_file(test_suite_t *suite) {
   ASSERT_NULL(file_read_all("build/tests/does-not-exist.txt"));
+}
+
+/*
+ * A tracefs file reports st_size 0 while it has hundreds of bytes, so the
+ * reader must not size the buffer from the file size. /proc/version is the
+ * same kind of file and exists on every Linux host.
+ */
+void test_read_pseudo_file_with_zero_size(test_suite_t *suite) {
+  char *content = file_read_all("/proc/version");
+
+  ASSERT_NOT_NULL(content);
+  ASSERT_TRUE(strlen(content) > 8);
+  ASSERT_TRUE(strstr(content, "Linux") != NULL);
+  free(content);
 }
 
 void test_open_format(test_suite_t *suite) {

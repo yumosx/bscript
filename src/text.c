@@ -98,11 +98,17 @@ FILE *file_open_format(const char *mode, const char *format, ...) {
   return file;
 }
 
+/*
+ * Reads until EOF instead of trusting the file size. Pseudo files such as the
+ * tracefs `format` and `id` files report a size of 0 (and pipes cannot seek at
+ * all), so asking for st_size would return an empty string for a file that has
+ * hundreds of bytes.
+ */
 char *file_read_all(const char *path) {
   FILE *file;
   char *content;
-  long file_size;
-  size_t bytes_read;
+  size_t capacity = 4096;
+  size_t length = 0;
 
   file = fopen(path, "rb");
   if (!file) {
@@ -110,23 +116,28 @@ char *file_read_all(const char *path) {
     return NULL;
   }
 
-  if (fseek(file, 0, SEEK_END) != 0 || (file_size = ftell(file)) < 0 ||
-      fseek(file, 0, SEEK_SET) != 0) {
-    log_error("cannot determine size of '%s': %s\n", path, strerror(errno));
-    fclose(file);
-    return NULL;
+  content = xmalloc(capacity);
+
+  for (;;) {
+    size_t available;
+    size_t got;
+
+    /* One byte of the buffer is always kept for the terminator. */
+    if (length + 1 == capacity) {
+      capacity *= 2;
+      content = xrealloc(content, capacity);
+    }
+
+    available = capacity - length - 1;
+    got = fread(content + length, 1, available, file);
+    length += got;
+
+    if (got < available)
+      break; /* short read: end of file, or an error reported below */
   }
 
-  if ((unsigned long)file_size > SIZE_MAX - 1) {
-    log_error("file is too large: '%s'\n", path);
-    fclose(file);
-    return NULL;
-  }
-
-  content = xmalloc((size_t)file_size + 1);
-  bytes_read = fread(content, 1, (size_t)file_size, file);
-  if (bytes_read != (size_t)file_size) {
-    log_error("cannot read complete file '%s'\n", path);
+  if (ferror(file)) {
+    log_error("cannot read '%s': %s\n", path, strerror(errno));
     free(content);
     fclose(file);
     return NULL;
@@ -138,6 +149,6 @@ char *file_read_all(const char *path) {
     return NULL;
   }
 
-  content[bytes_read] = '\0';
+  content[length] = '\0';
   return content;
 }
