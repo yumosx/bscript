@@ -1,0 +1,316 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ir.h"
+#include "parser.h"
+#include "sema.h"
+#include "test_framework.h"
+
+/* IR lowering and allocation tests; no kernel interaction. */
+
+typedef struct fixture {
+  sema_ctx *ctx;
+  node_t *program;
+  ir_program *prog;
+} fixture;
+
+static fixture build(const char *source) {
+  lexer_t *lexer = lexer_init((char *)source);
+  parser_t *parser = parser_init(lexer);
+  fixture f = {0};
+
+  f.program = parse_program(parser);
+  if (!f.program) {
+    fprintf(stderr, "test setup: parse failed: %s\n", parser_error(parser));
+    parser_destroy(parser);
+    return f;
+  }
+  parser_destroy(parser);
+
+  f.ctx = sema_ctx_create();
+  sema_analyze(f.ctx, f.program);
+  if (f.ctx->error_count) {
+    sema_diag_print(f.ctx, "<test>", stderr);
+    return f;
+  }
+
+  {
+    node_t *probe = f.program;
+
+    /* Skip map declarations: lowering works on one probe at a time. */
+    while (probe && probe->type == NODE_MAP_DECL)
+      probe = probe->next;
+
+    if (!probe)
+      return f;
+
+    f.prog = ir_program_create(probe);
+    ir_lower(f.prog, f.ctx);
+  }
+  return f;
+}
+
+static fixture build_allocated(const char *source) {
+  fixture f = build(source);
+
+  if (f.prog)
+    ir_allocate(f.prog);
+  return f;
+}
+
+static void release(fixture f) {
+  ir_program_destroy(f.prog);
+  sema_ctx_destroy(f.ctx);
+  free_node_list(f.program);
+}
+
+static size_t count_op(fixture f, ir_op op) {
+  size_t i, n = 0;
+
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == op)
+      n++;
+  }
+
+  return n;
+}
+
+static const ir_insn *find_op(fixture f, ir_op op) {
+  size_t i;
+
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == op)
+      return &f.prog->insns[i];
+  }
+
+  return NULL;
+}
+
+static ir_value *find_named(fixture f, const char *name) {
+  size_t i;
+
+  for (i = 0; i < f.prog->value_count; i++) {
+    if (f.prog->values[i]->name && strcmp(f.prog->values[i]->name, name) == 0)
+      return f.prog->values[i];
+  }
+
+  return NULL;
+}
+
+/* Lowering */
+
+void test_lower_constant_fold(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := 1 + 2; }");
+  const ir_insn *insn;
+
+  ASSERT_NOT_NULL(f.prog);
+  /* 1 + 2 folds into a single immediate load. */
+  ASSERT_EQ(0, count_op(f, IR_ALU));
+
+  insn = find_op(f, IR_LOAD_IMM);
+  ASSERT_NOT_NULL(insn);
+  ASSERT_EQ(3, insn->imm);
+  release(f);
+}
+
+void test_lower_arithmetic(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := pid(); b := a + 1; }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_op(f, IR_HELPER));
+  ASSERT_EQ(1, count_op(f, IR_ALU));
+  ASSERT_EQ(1, count_op(f, IR_EXIT));
+  release(f);
+}
+
+void test_lower_live_ranges(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := pid(); b := a + 1; c := a * 2; }");
+  ir_value *a;
+
+  ASSERT_NOT_NULL(f.prog);
+  a = find_named(f, "a");
+  ASSERT_NOT_NULL(a);
+  ASSERT_TRUE(a->def_index >= 0);
+  ASSERT_TRUE(a->last_use > a->def_index);
+  release(f);
+}
+
+void test_lower_if(test_suite_t *suite) {
+  fixture f =
+      build("probe p:e { a := 0; if (pid()) { a = 1; } else { a = 2; } }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_op(f, IR_JMP_FALSE));
+  ASSERT_EQ(1, count_op(f, IR_JMP));
+  ASSERT_EQ(2, count_op(f, IR_LABEL));
+  release(f);
+}
+
+void test_lower_unroll_expands(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := 0; unroll 3 { a = pid(); } }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(3, count_op(f, IR_HELPER));
+  release(f);
+}
+
+void test_lower_map_update(test_suite_t *suite) {
+  fixture f = build("map m: int[int];\nprobe p:e { m[1] = 2; }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_op(f, IR_MAP_UPDATE));
+  ASSERT_EQ(1, f.prog->map_count);
+  ASSERT_EQ(-1, f.prog->maps[0]->fd);
+  release(f);
+}
+
+void test_lower_output_record(test_suite_t *suite) {
+  fixture f = build("probe p:e { out(\"%d %d\", pid(), cpu()); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(2, count_op(f, IR_STORE));
+  ASSERT_EQ(1, count_op(f, IR_EMIT));
+  release(f);
+}
+
+/* Allocation */
+
+void test_alloc_stack_slot(test_suite_t *suite) {
+  /* `a` is used after the out() call, so it must survive a helper call. */
+  fixture f =
+      build_allocated("probe p:e { a := pid(); out(\"%d\", cpu()); b := a; }");
+  ir_value *a;
+
+  ASSERT_NOT_NULL(f.prog);
+  a = find_named(f, "a");
+  ASSERT_NOT_NULL(a);
+  ASSERT_EQ(IR_LOC_STACK, a->loc_kind);
+  /* The record staging area occupies the first slot; `a` follows it. */
+  ASSERT_TRUE(a->offset < 0);
+  ASSERT_TRUE((-a->offset) % 8 == 0);
+  ASSERT_TRUE(f.prog->stack_used >= 8);
+  ASSERT_TRUE(f.prog->stack_used <= 512);
+  release(f);
+}
+
+void test_alloc_register_for_short_range(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { a := 1; b := a + 2; }");
+  ir_value *a;
+
+  ASSERT_NOT_NULL(f.prog);
+  a = find_named(f, "a");
+  ASSERT_NOT_NULL(a);
+  /* No call crosses a's live range, so a register is allowed. */
+  ASSERT_EQ(IR_LOC_REG, a->loc_kind);
+  ASSERT_EQ(6, a->reg);
+  release(f);
+}
+
+void test_alloc_immediates_take_no_space(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { a := 1 + 2; }");
+
+  ASSERT_NOT_NULL(f.prog);
+  /* The folded constant never needs a stack slot. */
+  ASSERT_EQ(0, f.prog->stack_used);
+  release(f);
+}
+
+void test_alloc_string_uses_stack(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { s := \"abc\"; out(\"%s\", s); }");
+  ir_value *s;
+
+  ASSERT_NOT_NULL(f.prog);
+  s = find_named(f, "s");
+  ASSERT_NOT_NULL(s);
+  ASSERT_EQ(IR_LOC_STACK, s->loc_kind);
+
+  /* "abc" needs 4 bytes, rounded up to an 8-byte aligned slot. */
+  ASSERT_TRUE(s->offset < 0);
+  ASSERT_TRUE((-s->offset) % 8 == 0);
+  release(f);
+}
+
+void test_alloc_spill_on_pressure(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e {"
+                              " a := pid();"
+                              " b := a + 1;"
+                              " c := a + 2;"
+                              " d := a + 3;"
+                              " e := a + 4;"
+                              " f := b + c + d + e;"
+                              "}");
+  size_t i, on_stack = 0;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  /* No more than three values may occupy a register at the same program
+   * point. Check this per instruction rather than in total. */
+  for (i = 0; i < f.prog->count; i++) {
+    size_t j, live_regs = 0;
+
+    for (j = 0; j < f.prog->value_count; j++) {
+      ir_value *v = f.prog->values[j];
+
+      if (v->loc_kind != IR_LOC_REG)
+        continue;
+      if ((int)i < v->def_index || (int)i > v->last_use)
+        continue;
+
+      live_regs++;
+      ASSERT_TRUE(v->reg == 6 || v->reg == 7 || v->reg == 8);
+    }
+
+    ASSERT_TRUE(live_regs <= 3);
+  }
+
+  for (i = 0; i < f.prog->value_count; i++) {
+    if (f.prog->values[i]->loc_kind == IR_LOC_STACK)
+      on_stack++;
+  }
+
+  ASSERT_TRUE(on_stack > 0);
+  release(f);
+}
+
+void test_alloc_within_budget(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e {"
+                              " a := pid();"
+                              " b := comm();"
+                              " out(\"%d %s\", a, b);"
+                              "}");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_TRUE(f.prog->stack_used > 0);
+  ASSERT_TRUE(f.prog->stack_used <= 512);
+  release(f);
+}
+
+TEST_SUITE(ir_tests) {
+  TEST_CASE(lower_constant_fold);
+  TEST_CASE(lower_arithmetic);
+  TEST_CASE(lower_live_ranges);
+  TEST_CASE(lower_if);
+  TEST_CASE(lower_unroll_expands);
+  TEST_CASE(lower_map_update);
+  TEST_CASE(lower_output_record);
+
+  TEST_CASE(alloc_stack_slot);
+  TEST_CASE(alloc_register_for_short_range);
+  TEST_CASE(alloc_immediates_take_no_space);
+  TEST_CASE(alloc_string_uses_stack);
+  TEST_CASE(alloc_spill_on_pressure);
+  TEST_CASE(alloc_within_budget);
+}
+
+int main(int argc, char *argv[]) {
+  test_suite_t *suite = test_suite_create("IR Tests");
+  g_current_suite = suite;
+
+  test_suite_ir_tests(suite);
+  test_suite_print_results(suite);
+
+  int exit_code = (suite->failed == 0) ? 0 : 1;
+  test_suite_destroy(suite);
+  return exit_code;
+}
