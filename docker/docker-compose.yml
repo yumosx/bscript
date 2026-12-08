@@ -1,0 +1,40 @@
+# Linux development environment for bscript (Docker Compose).
+#
+# Build, test and check:
+#   docker compose -f docker/docker-compose.yml run --rm dev bash
+#   docker compose -f docker/docker-compose.yml run --rm dev make test
+#
+# To actually load eBPF programs (Linux hosts only):
+#   docker compose -f docker/docker-compose.yml --profile trace run --rm trace bash
+name: bscript
+
+services:
+  dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: bscript-dev:local
+    init: true
+    working_dir: /work
+    stdin_open: true
+    tty: true
+    volumes:
+      - ../:/work
+    command: ["bash"]
+
+  # Runtime service: needs the host kernel's tracefs, BTF and kernel symbols, so
+  # it only works on a Linux host. Disabled by default (profile: trace) to keep
+  # the mounts from failing on macOS and Windows.
+  trace:
+    profiles: ["trace"]
+    extends: dev
+    privileged: true
+    pid: host
+    volumes:
+      - ../:/work
+      - /sys/kernel/debug:/sys/kernel/debug
+      - /sys/kernel/btf:/sys/kernel/btf:ro
+      - /sys/fs/bpf:/sys/fs/bpf
+      - /lib/modules:/lib/modules:ro
+    ulimits:
+      memlock: -1
