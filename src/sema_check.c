@@ -22,7 +22,6 @@
 #define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
 #define SEMA_STACK_BUDGET 512
 #define SEMA_MAX_MAP_VALUE 512
-#define SEMA_DEFAULT_MAP_ENTRIES 1024
 
 typedef struct analyzer {
   sema_ctx *ctx;
@@ -265,9 +264,8 @@ static size_t record_storage_size(sema_type type) {
   return (size + SEMA_RECORD_ALIGN - 1) & ~(size_t)(SEMA_RECORD_ALIGN - 1);
 }
 
-static void record_add_field(sema_ctx *ctx, sema_record *record,
-                             const node_t *arg, sema_type type,
-                             char conversion) {
+static void record_add_field(sema_record *record, const node_t *arg,
+                             sema_type type, char conversion) {
   sema_record_field *fields =
       xrealloc(record->fields, (record->count + 1) * sizeof(*fields));
   sema_record_field *field;
@@ -357,7 +355,7 @@ static void check_output_call(analyzer *a, const node_t *call) {
       valid = false;
     }
 
-    record_add_field(a->ctx, &layout, argument, type, spec[length - 1]);
+    record_add_field(&layout, argument, type, spec[length - 1]);
 
     argument = argument->next;
     spec += length;

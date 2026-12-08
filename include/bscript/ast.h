@@ -174,13 +174,6 @@ typedef struct annot_t {
   ssize_t addr;
 } annot_t;
 
-typedef struct field_t {
-  char *name;
-  char *field;
-  type_t type;
-  size_t offs;
-} field_t;
-
 typedef struct cast_t {
   char *name, *value;
 } cast_t;

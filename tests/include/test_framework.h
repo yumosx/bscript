@@ -220,7 +220,6 @@ void test_result_fail(test_result_t *result, const char *file, int line,
                       const char *format, ...)
     __attribute__((format(printf, 4, 5)));
 void test_suite_destroy(test_suite_t *suite);
-void test_suite_run(test_suite_t *suite);
 void test_suite_print_results(test_suite_t *suite);
 
 #endif

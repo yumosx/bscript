@@ -11,15 +11,8 @@
 #include "ast.h"
 #include "bpf_program.h"
 
-typedef struct profile {
-  int *efds;
-  int num;
-} profile_t;
-
 #define BTF_MAX_NR_TYPES 0x7fffffffU
 #define BTF_MAX_STR_OFFSET 0x7fffffffU
-
-static struct btf_type btf_void;
 
 typedef struct btf_t {
   void *raw_data;
@@ -81,17 +74,12 @@ extern int bpf_prog_load(enum bpf_prog_type type, const struct bpf_insn *insns,
                          int insn_cnt);
 extern int bpf_map_create(enum bpf_map_type type, int key_sz, int val_sz,
                           int entries);
-extern int bpf_map_update(int fd, void *key, void *val, int flags);
-extern int bpf_map_lookup(int fd, void *key, void *val);
-extern int bpf_map_next(int fd, void *key, void *next_key);
-extern int bpf_read_field(field_t *field);
 extern int bpf_get_probe_id(char *name);
 extern int bpf_get_kprobe_id(char *name);
 extern int bpf_probe_attach(ebpf_t *e, int id);
 extern int attach_probe(ebpf_t *ctx, int id);
 extern int bpf_kprobe_attach(ebpf_t *ctx, int id);
 extern btf_t *btf_load_vmlinux();
-extern int btf_get_field_off(const char *struct_name, const char *field_name);
 
 /* Type inspection used by the semantic analysis kernel type provider. */
 extern const struct btf_type *btf__type_by_id(const btf_t *btf, __u32 type_id);

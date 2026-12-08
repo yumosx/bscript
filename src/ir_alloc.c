@@ -15,7 +15,6 @@
  */
 
 #define IR_MAX_STACK 512
-#define IR_CTX_REG BPF_REG_9
 
 static const uint8_t allocatable[] = {BPF_REG_6, BPF_REG_7, BPF_REG_8};
 #define ALLOCATABLE_COUNT (sizeof(allocatable) / sizeof(allocatable[0]))

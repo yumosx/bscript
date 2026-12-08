@@ -21,7 +21,6 @@
 
 typedef struct emitter {
   ebpf_t *code;
-  const ir_program *prog;
   size_t *label_pos; /* label id -> instruction index */
   size_t label_cap;
   size_t *jump_at; /* IR index -> instruction index of the jump */
@@ -323,7 +322,7 @@ static void emit_ring_output(emitter *e, const ir_insn *insn, int ring_fd) {
 }
 
 void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
-  emitter e = {.code = code, .prog = prog};
+  emitter e = {.code = code};
   size_t i;
 
   ebpf_emit(code, MOV(CTX, BPF_REG_1)); /* save the probe context */

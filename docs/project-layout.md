@@ -27,7 +27,7 @@
 | `insn`、`op`、`bpf_program` | eBPF 指令宏、DSL 运算符与 eBPF 程序缓冲 |
 | `kernel`、`ring_buffer` | 内核交互、ring buffer 与用户态输出 |
 | `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |
-| `log`、`histogram` | 日志、错误处理和直方图输出 |
+| `log` | 日志和错误处理 |
 | `main` | 命令行入口和程序生命周期 |
 
 旧的语义分析与中间表示已删除（`semantic`、`symbol_table`、`builtins`、

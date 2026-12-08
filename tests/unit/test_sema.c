@@ -43,10 +43,6 @@ static const char *first_message(result r) {
   return r.ctx->diag_count ? r.ctx->diags[0].message : "";
 }
 
-static const char *message_at(result r, size_t index) {
-  return index < r.ctx->diag_count ? r.ctx->diags[index].message : "";
-}
-
 /* Returns the first statement of the first probe in the program. */
 static const node_t *first_stmt(result r) {
   const node_t *item = r.program;
