@@ -22,7 +22,6 @@
 #define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
 #define SEMA_STACK_BUDGET 512
 #define SEMA_MAX_MAP_VALUE 512
-#define SEMA_DEFAULT_MAP_ENTRIES 1024
 
 typedef struct analyzer {
   sema_ctx *ctx;
@@ -207,7 +206,9 @@ static size_t scan_conversion(const char *spec, fmt_kind *kind,
     return i + 1;
   }
 
-  if (spec[i] == '-')
+  /* Flags; `0` is consumed as one, so a padded width still parses. */
+  while (spec[i] == '-' || spec[i] == '+' || spec[i] == ' ' || spec[i] == '#' ||
+         spec[i] == '0')
     i++;
 
   while (isdigit((unsigned char)spec[i]))
@@ -265,9 +266,8 @@ static size_t record_storage_size(sema_type type) {
   return (size + SEMA_RECORD_ALIGN - 1) & ~(size_t)(SEMA_RECORD_ALIGN - 1);
 }
 
-static void record_add_field(sema_ctx *ctx, sema_record *record,
-                             const node_t *arg, sema_type type,
-                             char conversion) {
+static void record_add_field(sema_record *record, const node_t *arg,
+                             sema_type type, char conversion) {
   sema_record_field *fields =
       xrealloc(record->fields, (record->count + 1) * sizeof(*fields));
   sema_record_field *field;
@@ -357,7 +357,7 @@ static void check_output_call(analyzer *a, const node_t *call) {
       valid = false;
     }
 
-    record_add_field(a->ctx, &layout, argument, type, spec[length - 1]);
+    record_add_field(&layout, argument, type, spec[length - 1]);
 
     argument = argument->next;
     spec += length;
@@ -477,9 +477,31 @@ static sema_type record_borrowed(analyzer *a, const node_t *node,
   return *type;
 }
 
+/* Checks the subscript shape and types it; shared by reads and aggregations. */
+static bool check_map_key(analyzer *a, const node_t *ref, sema_map *map) {
+  const node_t *key;
+  sema_type key_type;
+
+  if (!ref->map.args || ref->map.args->next) {
+    error(a, ref->pos, "map '%s' takes exactly one key", ref->name);
+    return false;
+  }
+
+  key = ref->map.args;
+  analyze_expr(a, key);
+
+  key_type = sema_type_of(a->ctx, key);
+  if (key_type.kind != SEMA_TYPE_ERROR && key_type.kind != map->key.kind) {
+    error(a, key->pos, "map '%s' key must be %s, got %s", ref->name,
+          sema_type_name(&map->key), sema_type_name(&key_type));
+    return false;
+  }
+
+  return true;
+}
+
 static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
   sema_map *map = sema_find_map(a->ctx, ref->name);
-  const node_t *key;
 
   if (!map) {
     error(a, ref->pos,
@@ -495,21 +517,16 @@ static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
 
   map->used = true;
 
-  if (!ref->map.args || ref->map.args->next) {
-    error(a, ref->pos, "map '%s' takes exactly one key", ref->name);
+  if (map->aggregation == SEMA_AGG_HIST) {
+    error(a, ref->pos,
+          "map '%s' is a histogram; it is printed on exit and cannot be read "
+          "as a value",
+          ref->name);
     return record(a, ref, sema_type_error);
   }
 
-  key = ref->map.args;
-  analyze_expr(a, key);
-
-  {
-    sema_type key_type = sema_type_of(a->ctx, key);
-    if (key_type.kind != SEMA_TYPE_ERROR && key_type.kind != map->key.kind) {
-      error(a, key->pos, "map '%s' key must be %s, got %s", ref->name,
-            sema_type_name(&map->key), sema_type_name(&key_type));
-    }
-  }
+  if (!check_map_key(a, ref, map))
+    return record(a, ref, sema_type_error);
 
   return record_borrowed(a, ref, &map->value);
 }
@@ -628,6 +645,7 @@ static bool is_comparison(int opcode) {
 static sema_type analyze_method(analyzer *a, const node_t *expr) {
   const node_t *map_node = expr->expr.left;
   const node_t *method = expr->expr.right;
+  sema_map_aggregation aggregation;
   sema_map *map;
 
   if (map_node->type != NODE_MAP || method->type != NODE_CALL) {
@@ -652,6 +670,16 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
     return record(a, expr, sema_type_error);
   }
 
+  aggregation =
+      strcmp(method->name, "hist") == 0 ? SEMA_AGG_HIST : SEMA_AGG_COUNT;
+
+  if (map->aggregation != SEMA_AGG_NONE && map->aggregation != aggregation) {
+    error(a, method->pos,
+          "map '%s' already uses %s(); one map cannot mix aggregations",
+          map->name, map->aggregation == SEMA_AGG_HIST ? "hist" : "count");
+    return record(a, expr, sema_type_error);
+  }
+
   if (map->value.kind != SEMA_TYPE_INT) {
     error(a, expr->pos,
           "map '%s' has %s values; '%s()' needs int values, use an explicit "
@@ -660,13 +688,21 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
     return record(a, expr, sema_type_error);
   }
 
-  if (strcmp(method->name, "hist") == 0 && map->key.kind != SEMA_TYPE_INT) {
+  if (aggregation == SEMA_AGG_HIST && map->key.kind != SEMA_TYPE_INT) {
     error(a, expr->pos, "hist() needs an int key, map '%s' uses %s", map->name,
           sema_type_name(&map->key));
     return record(a, expr, sema_type_error);
   }
 
-  analyze_map_ref(a, map_node);
+  map->used = true;
+  check_map_key(a, map_node, map);
+  map->aggregation = aggregation;
+  /*
+   * The kernel's count is a read-modify-write on the map value. Give every
+   * CPU its own slot so two CPUs never write the same memory; user space sums
+   * the slots on exit.
+   */
+  map->percpu = true;
   return record(a, expr, sema_type_void);
 }
 
@@ -777,25 +813,20 @@ static void analyze_declaration(analyzer *a, const node_t *decl) {
   sema_type value = analyze_expr(a, decl->dec.expr);
   sema_symbol *symbol;
 
+  /*
+   * `:=` introduces a name; a map already got its name from the top-level
+   * `map` declaration, so there is nothing left to declare. Storing into it is
+   * an assignment.
+   */
   if (target->type == NODE_MAP) {
-    sema_map *map;
-    sema_type key_type;
-
-    analyze_map_ref(a, target);
-    map = sema_find_map(a->ctx, target->name);
-    if (!map)
-      return;
-
-    key_type = map->value;
-    if (value.kind != SEMA_TYPE_ERROR && value.kind != key_type.kind) {
-      error(a, decl->dec.expr->pos, "map '%s' holds %s values, cannot store %s",
-            map->name, sema_type_name(&map->value), sema_type_name(&value));
-    }
+    error(a, target->pos,
+          "map '%s' is already declared at top level; use '=' to store a value",
+          target->name);
     return;
   }
 
   if (target->type != NODE_VAR) {
-    error(a, target->pos, "a declaration target must be a variable or map");
+    error(a, target->pos, "a declaration target must be a variable");
     return;
   }
 
@@ -830,10 +861,17 @@ static void analyze_assignment(analyzer *a, const node_t *assign) {
   sema_type value = analyze_expr(a, assign->assign.expr);
 
   if (target->type == NODE_MAP) {
-    sema_map *map;
+    sema_map *map = sema_find_map(a->ctx, target->name);
+
+    /* Checked before the read so the message names the real problem. */
+    if (map && map->aggregation != SEMA_AGG_NONE) {
+      error(a, target->pos,
+            "map '%s' is filled by an aggregation and cannot be assigned",
+            map->name);
+      return;
+    }
 
     analyze_map_ref(a, target);
-    map = sema_find_map(a->ctx, target->name);
     if (!map)
       return;
 
@@ -938,6 +976,33 @@ static bool resolve_type_name(analyzer *a, const char *name, source_pos_t pos,
   return false;
 }
 
+/*
+ * The declaration's kind names one of four kernel map types: the storage
+ * (hash or array) and whether every CPU gets its own value slot.
+ */
+static bool resolve_map_kind(analyzer *a, const char *name, source_pos_t pos,
+                             sema_map *map) {
+  if (strcmp(name, "hash") == 0) {
+    map->kind = SEMA_MAP_HASH;
+  } else if (strcmp(name, "array") == 0) {
+    map->kind = SEMA_MAP_ARRAY;
+  } else if (strcmp(name, "percpu_hash") == 0) {
+    map->kind = SEMA_MAP_HASH;
+    map->percpu = true;
+  } else if (strcmp(name, "percpu_array") == 0) {
+    map->kind = SEMA_MAP_ARRAY;
+    map->percpu = true;
+  } else {
+    error(a, pos,
+          "unknown map kind '%s' (supported: hash, array, percpu_hash, "
+          "percpu_array)",
+          name);
+    return false;
+  }
+
+  return true;
+}
+
 static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   sema_map *map;
   source_pos_t pos = decl->map_decl.pos;
@@ -951,13 +1016,7 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   map->name = string_duplicate(decl->name);
   map->pos = pos;
 
-  if (strcmp(decl->map_decl.kind, "hash") == 0) {
-    map->kind = SEMA_MAP_HASH;
-  } else if (strcmp(decl->map_decl.kind, "array") == 0) {
-    map->kind = SEMA_MAP_ARRAY;
-  } else {
-    error(a, pos, "unknown map kind '%s' (supported: hash, array)",
-          decl->map_decl.kind);
+  if (!resolve_map_kind(a, decl->map_decl.kind, pos, map)) {
     free(map->name);
     free(map);
     return;
@@ -975,6 +1034,15 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   if (map->kind == SEMA_MAP_ARRAY && map->key.kind == SEMA_TYPE_STR) {
     error(a, pos, "an array map needs an int key");
     map->key = sema_type_error;
+  }
+
+  /*
+   * A per-CPU map holds one value per CPU, so reading a string back would
+   * mean picking a CPU's copy; only integers have an unambiguous sum.
+   */
+  if (map->percpu && map->value.kind == SEMA_TYPE_STR) {
+    error(a, pos, "a per-CPU map needs an int value, not str");
+    map->value = sema_type_error;
   }
 
   sema_add_map(a->ctx, map);

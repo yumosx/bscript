@@ -95,20 +95,6 @@ void test_suite_destroy(test_suite_t *suite) {
   }
 }
 
-void test_suite_run(test_suite_t *suite) {
-  if (!suite) {
-    fprintf(stderr, "Invalid test suite\n");
-    return;
-  }
-
-  g_current_suite = suite;
-
-  printf("\n");
-  printf("========================================\n");
-  printf("Running Test Suite: %s\n", suite->name);
-  printf("========================================\n");
-}
-
 void test_suite_print_results(test_suite_t *suite) {
   if (!suite) {
     fprintf(stderr, "Invalid test suite\n");
@@ -137,21 +123,4 @@ void test_suite_print_results(test_suite_t *suite) {
          suite->passed, suite->failed);
   printf("========================================\n");
   printf("\n");
-}
-
-void test_finalize_results(test_suite_t *suite) {
-  if (!suite) {
-    return;
-  }
-
-  int i;
-  for (i = 0; i < suite->result_count; i++) {
-    test_result_t *result = &suite->results[i];
-
-    if (result->passed) {
-      suite->passed++;
-    } else {
-      suite->failed++;
-    }
-  }
 }

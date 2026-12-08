@@ -21,6 +21,14 @@ typedef enum kernel_field_kind {
 } kernel_field_kind;
 
 /*
+ * Bytes reserved for a string field. A `char name[N]` field carries its own
+ * length; a `char *name` field only carries a pointer, so the readable extent
+ * is unknown and the reader gets this buffer instead. It matches the `str`
+ * map type used for script values, which keeps a field-to-map copy exact.
+ */
+#define KERNEL_STRING_MAX 64
+
+/*
  * How a string field is stored. `char comm[16]` is inline: the field address
  * is the data. `const char *filename` is a pointer: the address must be read
  * first and the bytes fetched with probe_read_str.

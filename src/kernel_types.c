@@ -158,11 +158,19 @@ int kernel_types_parse_format(const char *format, const char *field,
     out->kind = classify_c_type(decl);
 
     if (out->kind == KERNEL_FIELD_STR) {
-      /* `char name[N]` is inline, `char *name` needs a probe_read_str. */
-      out->string_storage =
-          strchr(decl, '*') ? KERNEL_STRING_POINTER : KERNEL_STRING_INLINE;
-      if (out->size == 0)
-        out->size = 16;
+      /*
+       * `char name[N]` is inline, `char *name` needs a probe_read_str. A
+       * pointer field only holds an address, so `size` becomes the buffer the
+       * bytes are read into, not the pointer width tracefs reports.
+       */
+      if (strchr(decl, '*')) {
+        out->string_storage = KERNEL_STRING_POINTER;
+        out->size = KERNEL_STRING_MAX;
+      } else {
+        out->string_storage = KERNEL_STRING_INLINE;
+        if (out->size == 0 || out->size > KERNEL_STRING_MAX)
+          out->size = KERNEL_STRING_MAX;
+      }
     }
 
     status = 0;

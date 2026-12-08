@@ -97,7 +97,8 @@ probe syscalls:sys_enter_execve {
 
 ### Variables and operators
 
-Declare variables with `:=`. Reassignment of ordinary variables is not currently supported.
+`:=` declares a variable, `=` assigns to one that already exists. Declaring the
+same name twice in one probe is an error.
 
 ```c
 probe syscalls:sys_enter_execve {
@@ -185,11 +186,13 @@ bscript uses kernel BTF to resolve structure-field offsets. Kprobes depend on ke
 
 ## BPF maps
 
-Maps can be shared by name across probes. Put keys in square brackets and use `:=` to store a value:
+Maps can be shared by name across probes. A map is already declared by its
+top-level `map` line, so storing into it is an assignment with `=`, not a
+declaration:
 
 ```c
 probe syscalls:sys_enter_open {
-    enter[pid()] := args->filename;
+    enter[pid()] = args->filename;
 }
 
 probe syscalls:sys_exit_open {
@@ -207,6 +210,36 @@ probe syscalls:sys_enter_execve {
 ```
 
 You do not need to call `out()` for every counted event. When you stop the script with `Ctrl-C`, bscript prints the map keys and values in user space.
+
+A counted map is per-CPU: every CPU keeps its own copy of the value, so the
+increment needs no atomics and two CPUs can never overwrite each other's count.
+The copies are summed when the map is printed. The declaration can ask for that
+storage directly:
+
+```c
+map cnt: int[int] @percpu_hash;    /* one value slot per CPU */
+map bins: int[int] @percpu_array;  /* the same, over an array */
+```
+
+The four kinds are `hash` (default), `array`, `percpu_hash` and
+`percpu_array`. A per-CPU map must hold `int` values: reading a string back
+would mean choosing one CPU's copy.
+
+`map[key].hist()` fills a histogram instead: the kernel buckets the key by
+`1 + floor(log2(value))`, so the map stays small however the values are spread,
+and the buckets are drawn as bars. Negative values land in the `< 0` bucket.
+
+```c
+probe syscalls:sys_exit_execve {
+    latency[comm()].hist();
+}
+```
+
+A histogram is printed on exit; it cannot be read or assigned as a value.
+
+`BEGIN` and `END` run once, outside the kernel: `BEGIN` before the probes are
+attached, `END` after tracing stops and before the maps are printed. They have
+no event to attach to, so they cannot use `pid()` and friends.
 
 ## Development and testing
 

@@ -21,7 +21,6 @@ typedef enum op_t {
   OP_LT,
   OP_LE,
   OP_NE,
-  OP_JSGT,
   OP_JA,
   OP_METHOD,
   OP_ACCESS,

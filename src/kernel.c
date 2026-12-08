@@ -7,67 +7,22 @@
 #include <linux/btf.h>
 #include <linux/perf_event.h>
 #include <linux/version.h>
-#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/param.h>
-#include <sys/resource.h>
 #include <sys/syscall.h>
-#include <sys/utsname.h>
 #include <unistd.h>
 
+#include "bpf_sys.h"
 #include "log.h"
 #include "memory.h"
 #include "text.h"
-#include "vector.h"
-
-#define LOG_BUF_SIZE 1 << 20
-char bpf_log_buf[LOG_BUF_SIZE];
-
-static __u64 ptr_to_u64(const void *ptr) {
-  return (__u64)(unsigned long)ptr;
-}
-
-int _bpf(enum bpf_cmd cmd, union bpf_attr *attr) {
-  int r = (int)syscall(__NR_bpf, cmd, attr, sizeof(*attr));
-  if (r < 0)
-    return -errno;
-  return r;
-}
 
 long perf_event_open(struct perf_event_attr *hw_event, pid_t pid, int cpu,
                      int group_fd, unsigned long flags) {
   return syscall(__NR_perf_event_open, hw_event, pid, cpu, group_fd, flags);
-}
-
-int bpf_prog_load(enum bpf_prog_type type, const struct bpf_insn *insns,
-                  int insn_cnt) {
-  union bpf_attr attr = {
-      .prog_type = type,
-      .insns = ptr_to_u64(insns),
-      .insn_cnt = insn_cnt,
-      .license = ptr_to_u64("GPL"),
-      .log_buf = ptr_to_u64(bpf_log_buf),
-      .log_size = LOG_BUF_SIZE,
-      .log_level = 1,
-      .kern_version = LINUX_VERSION_CODE,
-  };
-
-  return _bpf(BPF_PROG_LOAD, &attr);
-}
-
-int bpf_map_create(enum bpf_map_type type, int ksize, int size, int entries) {
-  union bpf_attr attr = {
-      .map_type = type,
-      .key_size = ksize,
-      .value_size = size,
-      .max_entries = entries,
-  };
-
-  return _bpf(BPF_MAP_CREATE, &attr);
 }
 
 static int attach_fd_keepalive(int fd);
@@ -156,10 +111,10 @@ static int bpf_raw_tracepoint_attach(ebpf_t *ctx, const char *event_name) {
   }
 
   memset(&attr, 0, sizeof(attr));
-  attr.raw_tracepoint.name = ptr_to_u64(event_name);
+  attr.raw_tracepoint.name = bpf_ptr_to_u64(event_name);
   attr.raw_tracepoint.prog_fd = bd;
 
-  fd = _bpf(BPF_RAW_TRACEPOINT_OPEN, &attr);
+  fd = bpf_syscall(BPF_RAW_TRACEPOINT_OPEN, &attr);
   if (fd < 0) {
     attach_fd_keepalive(bd); /* keep the program for diagnostics */
     return -1;
@@ -252,176 +207,46 @@ int attach_probe(ebpf_t *ctx, int id) {
   return bpf_probe_attach(ctx, id);
 }
 
-static int profile_perf_event_open(profile_t *profile, int cpu, int freq) {
-  struct perf_event_attr attr = {};
-  int err = 0, i = profile->num, bd;
+/*
+ * Resolves a tracepoint id through tracefs. The classic location is under
+ * debugfs; modern kernels also mount tracefs directly at /sys/kernel/tracing,
+ * which works when debugfs is not mounted at all.
+ *
+ * A missing tracepoint returns -1 without a message: the caller knows the probe
+ * name, and a probe that cannot attach must not end the process, because BEGIN
+ * and END still have to run.
+ */
+int bpf_get_probe_id(const char *name) {
+  static const char *roots[] = {"/sys/kernel/debug/tracing",
+                                "/sys/kernel/tracing"};
+  size_t i;
 
-  attr.type = PERF_TYPE_SOFTWARE;
-  attr.config = PERF_COUNT_SW_CPU_CLOCK;
-  attr.freq = 1;
-  attr.sample_freq = freq;
+  for (i = 0; i < ARRAY_SIZE(roots); i++) {
+    char *path = NULL;
+    char *text;
+    long id;
 
-  profile->efds[i] = perf_event_open(&attr, -1, cpu, -1, 0);
+    if (asprintf(&path, "%s/events/%s/id", roots[i], name) < 0)
+      return -1;
 
-  if (profile->efds[i] < 0) {
-    return -errno;
-  }
+    /* Checked first so a missing tracefs root stays silent. */
+    if (access(path, R_OK) != 0) {
+      free(path);
+      continue;
+    }
 
-  if (ioctl(profile->efds[i], PERF_EVENT_IOC_ENABLE, 0)) {
-    close(profile->efds[i]);
-    return -errno;
-  }
+    text = file_read_all(path);
+    free(path);
 
-  profile->num++;
-  return 0;
-}
-
-void profile_attach(ebpf_t *code) {
-  int ncpus;
-  profile_t *profile;
-
-  ncpus = sysconf(_SC_NPROCESSORS_ONLN);
-  profile = xcalloc(1, sizeof(*profile));
-}
-
-type_t get_filed_type(char *name, unsigned long size, unsigned long sign) {
-  int s = 1;
-
-  if (!strncmp(name, "signed ", sizeof("signed"))) {
-    name += sizeof("signed");
-  } else if (!strncmp(name, "unsigned ", sizeof("unsigned"))) {
-    name += sizeof("unsigned");
-  } else {
-    s = 0;
-  }
-
-  if (!strcmp(name, "int") || !strcmp(name, "long")) {
-    return TYPE_INT;
-  } else if (!strcmp(name, "const char *")) {
-    return TYPE_STR;
-  } else {
-    return TYPE_NULL;
-  }
-}
-
-int bpf_read_field(field_t *field) {
-  FILE *fmt;
-  unsigned long offs, size, sign, len = 0;
-  char line[0x80];
-
-  fmt = file_open_format("r", "/sys/kernel/debug/tracing/events/%s/format",
-                         field->name);
-
-  if (!fmt) {
-    log_error("cannot open tracepoint format for %s\n", field->name);
-    return -errno;
-  }
-
-  char *save, *offs_s, *size_s, *sign_s;
-  char *type_s, *str, *tname;
-
-  while (fgets(line, sizeof(line), fmt)) {
-    if (!strstr(line, "field:"))
+    if (!text)
       continue;
 
-    type_s = strtok_r(line, ";", &save);
-    offs_s = strtok_r(NULL, ";", &save);
-    size_s = strtok_r(NULL, ";", &save);
-    sign_s = strtok_r(NULL, ";", &save);
-
-    if (!(type_s && offs_s && size_s && sign_s)) {
-      log_error("invalid tracepoint format field\n");
-      fclose(fmt);
-      return -EINVAL;
-    }
-
-    type_s += sizeof("field:");
-    offs_s += sizeof("offset:");
-    size_s += sizeof("size:");
-    sign_s += sizeof("signed:");
-
-    offs = strtol(offs_s, NULL, 0);
-    size = strtoul(size_s, NULL, 0);
-    sign = strtoul(sign_s, NULL, 0);
-
-    tname = rindex(type_s, ' ');
-    *tname++ = '\0';
-
-    if (!strcmp(tname, field->field)) {
-      field->offs = offs;
-      field->type = get_filed_type(type_s, size, sign);
-      fclose(fmt);
-      return 0;
-    }
+    id = strtol(text, NULL, 0);
+    free(text);
+    return (int)id;
   }
 
-  fclose(fmt);
-  return 0;
-}
-
-const char *reg_names[] = {"r15",   "r14", "r13", "r12",     "bp", "bx",
-                           "r11",   "r10", "r9",  "r8",      "ax", "cx",
-                           "dx",    "si",  "di",  "orig_ax", "ip", "cs",
-                           "flags", "sp",  "ss",  NULL};
-
-int arch_reg_width(void) {
-  return sizeof(uint64_t);
-}
-
-int arch_reg_atoi(const char *name) {
-  int reg;
-
-  for (reg = 0; reg_names[reg]; reg++) {
-    if (!strcmp(reg_names[reg], name))
-      return reg;
-  }
-
-  return -ENOENT;
-}
-
-int arch_reg_arg(int num) {
-  switch (num) {
-  case 0:
-    return arch_reg_atoi("di");
-  case 1:
-    return arch_reg_atoi("si");
-  case 2:
-    return arch_reg_atoi("dx");
-  case 3:
-    return arch_reg_atoi("r10");
-  case 4:
-    return arch_reg_atoi("r8");
-  case 5:
-    return arch_reg_atoi("r9");
-  }
-
-  return -ENOSYS;
-}
-
-int bpf_get_probe_id(char *name) {
-  char *buffer;
-  FILE *fp;
-  int number;
-
-  buffer = xmalloc(256);
-  sprintf(buffer, "/sys/kernel/debug/tracing/events/%s/id", name);
-
-  fp = fopen(buffer, "r");
-
-  if (fp == NULL) {
-    fatal("cannot open kernel BTF file\n");
-    return 1;
-  }
-
-  if (fscanf(fp, "%d", &number) != 1) {
-    fprintf(stderr, "Error reading number from file\n");
-    fclose(fp);
-    return 1;
-  }
-
-  fclose(fp);
-  free(buffer);
-  return number;
+  return -1;
 }
 
 int bpf_get_kprobe_id(char *func) {
@@ -440,45 +265,6 @@ int bpf_get_kprobe_id(char *func) {
   fclose(fp);
 
   return strtol(str, NULL, 0);
-}
-
-static int bpf_map_op(enum bpf_cmd cmd, int fd, void *key, void *val,
-                      int flags) {
-  union bpf_attr attr = {
-      .map_fd = fd,
-      .key = ptr_to_u64(key),
-      .value = ptr_to_u64(val),
-      .flags = flags,
-  };
-
-  return _bpf(cmd, &attr);
-}
-
-int bpf_map_lookup(int fd, void *key, void *val) {
-  return bpf_map_op(BPF_MAP_LOOKUP_ELEM, fd, key, val, 0);
-}
-
-int bpf_map_update(int fd, void *key, void *val, int flags) {
-  return bpf_map_op(BPF_MAP_UPDATE_ELEM, fd, key, val, flags);
-}
-
-int bpf_map_next(int fd, void *key, void *next_key) {
-  return bpf_map_op(BPF_MAP_GET_NEXT_KEY, fd, key, next_key, 0);
-}
-
-int bpf_map_delete(int fd, void *key, void *val) {
-  return bpf_map_op(BPF_MAP_DELETE_ELEM, fd, key, val, 0);
-}
-
-int bpf_map_close(int fd) {
-  close(fd);
-}
-
-int perf_event_enable(int id) {
-  if (ioctl(id, PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP)) {
-    return -1;
-  }
-  return 0;
 }
 
 static void btf_bswap_hdr(struct btf_header *h) {
@@ -581,6 +367,7 @@ static int btf_typeARRAY_SIZE(const struct btf_type *t) {
   case BTF_KIND_TYPEDEF:
   case BTF_KIND_FUNC:
   case BTF_KIND_FLOAT:
+  case BTF_KIND_TYPE_TAG:
     return base_size;
   case BTF_KIND_INT:
     return base_size + sizeof(__u32);
@@ -597,6 +384,10 @@ static int btf_typeARRAY_SIZE(const struct btf_type *t) {
     return base_size + sizeof(struct btf_var);
   case BTF_KIND_DATASEC:
     return base_size + vlen * sizeof(struct btf_var_secinfo);
+  case BTF_KIND_ENUM64:
+    return base_size + vlen * sizeof(struct btf_enum64);
+  case BTF_KIND_DECL_TAG:
+    return base_size + sizeof(struct btf_decl_tag);
   default:
     log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
     return -EINVAL;
@@ -605,7 +396,6 @@ static int btf_typeARRAY_SIZE(const struct btf_type *t) {
 
 static int btf_bswap_type_rest(struct btf_type *t) {
   struct btf_var_secinfo *v;
-  struct btf_enum64 *e64;
   struct btf_member *m;
   struct btf_array *a;
   struct btf_param *p;
@@ -622,6 +412,7 @@ static int btf_bswap_type_rest(struct btf_type *t) {
   case BTF_KIND_TYPEDEF:
   case BTF_KIND_FUNC:
   case BTF_KIND_FLOAT:
+  case BTF_KIND_TYPE_TAG:
     return 0;
   case BTF_KIND_INT:
     *(__u32 *)(t + 1) = bswap_32(*(__u32 *)(t + 1));
@@ -661,6 +452,18 @@ static int btf_bswap_type_rest(struct btf_type *t) {
       v->offset = bswap_32(v->offset);
       v->size = bswap_32(v->size);
     }
+    return 0;
+  case BTF_KIND_ENUM64:
+    for (i = 0; i < vlen; i++) {
+      struct btf_enum64 *e = btf_enum64(t) + i;
+
+      e->name_off = bswap_32(e->name_off);
+      e->val_lo32 = bswap_32(e->val_lo32);
+      e->val_hi32 = bswap_32(e->val_hi32);
+    }
+    return 0;
+  case BTF_KIND_DECL_TAG:
+    btf_decl_tag(t)->component_idx = bswap_32(btf_decl_tag(t)->component_idx);
     return 0;
   default:
     log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
@@ -880,11 +683,8 @@ static struct btf_t *btf_parse_vmlinux(const char *path) {
 
 btf_t *btf_load_vmlinux() {
   const char *sysfs_btf_path = "/sys/kernel/btf/vmlinux";
-  char path[PATH_MAX + 1];
-
-  struct utsname buf;
   btf_t *btf;
-  int i, err;
+  int err;
 
   if (faccessat(AT_FDCWD, sysfs_btf_path, F_OK, AT_EACCESS) < 0) {
     log_warn(
@@ -967,41 +767,4 @@ static __s32 btf_find_by_name_kind(const btf_t *btf, int start_id,
 __s32 btf__find_by_name_kind(const btf_t *btf, const char *type_name,
                              __u32 kind) {
   return btf_find_by_name_kind(btf, 1, type_name, kind);
-}
-
-int btf_get_field_off(const char *struct_name, const char *field_name) {
-  int offset = -1;
-  int struct_id;
-  struct btf_member *member;
-  const struct btf_type *type;
-  btf_t *btf;
-
-  btf = btf_load_vmlinux();
-
-  struct_id = btf__find_by_name_kind(btf, struct_name, BTF_KIND_STRUCT);
-  if (struct_id < 0) {
-    fatal("cannot find structure %s\n", struct_name);
-  }
-  type = btf__type_by_id(btf, struct_id);
-  if (!type)
-    fatal("cannot get BTF type for %s\n", struct_name);
-
-  member = (struct btf_member *)(type + 1);
-  for (size_t i = 0; i < BTF_INFO_VLEN(type->info); ++i, ++member) {
-    const char *cur_name = btf__name_by_offset(btf, member->name_off);
-    if (!cur_name || !string_equal(cur_name, field_name))
-      continue;
-
-    if (BTF_INFO_KFLAG(type->info))
-      offset = BTF_MEMBER_BIT_OFFSET(member->offset);
-    else
-      offset = member->offset;
-
-    break;
-  }
-
-  if (offset < 0 || offset % 8)
-    return -ENOENT;
-
-  return offset / 8;
 }

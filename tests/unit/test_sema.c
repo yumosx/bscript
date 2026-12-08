@@ -43,10 +43,6 @@ static const char *first_message(result r) {
   return r.ctx->diag_count ? r.ctx->diags[0].message : "";
 }
 
-static const char *message_at(result r, size_t index) {
-  return index < r.ctx->diag_count ? r.ctx->diags[index].message : "";
-}
-
 /* Returns the first statement of the first probe in the program. */
 static const node_t *first_stmt(result r) {
   const node_t *item = r.program;
@@ -279,7 +275,7 @@ void test_out_requires_literal(test_suite_t *suite) {
 
 void test_map_declaration_and_use(test_suite_t *suite) {
   result r = analyze("map enter: str[int];\n"
-                     "probe p:e { enter[pid()] := comm(); }");
+                     "probe p:e { enter[pid()] = comm(); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
   ASSERT_EQ(1, r.ctx->map_count);
@@ -289,7 +285,7 @@ void test_map_declaration_and_use(test_suite_t *suite) {
 }
 
 void test_undeclared_map(test_suite_t *suite) {
-  result r = analyze("probe p:e { enter[pid()] := comm(); }");
+  result r = analyze("probe p:e { enter[pid()] = comm(); }");
 
   ASSERT_TRUE(r.ctx->error_count >= 1);
   ASSERT_TRUE(strstr(first_message(r), "not declared") != NULL);
@@ -298,7 +294,7 @@ void test_undeclared_map(test_suite_t *suite) {
 
 void test_map_key_type(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
-                     "probe p:e { m[comm()] := 1; }");
+                     "probe p:e { m[comm()] = 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "key must be int, got str") != NULL);
@@ -307,7 +303,7 @@ void test_map_key_type(test_suite_t *suite) {
 
 void test_map_value_type(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
-                     "probe p:e { m[pid()] := comm(); }");
+                     "probe p:e { m[pid()] = comm(); }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "cannot store str") != NULL);
@@ -316,7 +312,7 @@ void test_map_value_type(test_suite_t *suite) {
 
 void test_map_shared_between_probes(test_suite_t *suite) {
   result r = analyze("map enter: str[int];\n"
-                     "probe p:e { enter[pid()] := comm(); }\n"
+                     "probe p:e { enter[pid()] = comm(); }\n"
                      "probe q:f { out(\"%s\", enter[pid()]); }");
 
   ASSERT_EQ(0, r.ctx->error_count);
@@ -340,6 +336,110 @@ void test_map_count_needs_int_value(test_suite_t *suite) {
   release(r);
 }
 
+/* An aggregation is per-CPU so two CPUs never write the same value slot. */
+void test_aggregation_maps_are_percpu(test_suite_t *suite) {
+  result r = analyze("map c: int[int];\n"
+                     "probe p:e { c[pid()].count(); }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+
+  r = analyze("map h: int[int];\nprobe p:e { h[pid()].hist(); }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+/* A map the script fills itself keeps one shared slot; `=` overwrites it. */
+void test_plain_maps_are_not_percpu(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\nprobe p:e { m[pid()] = 1; }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_FALSE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+void test_map_kind_names(test_suite_t *suite) {
+  result r = analyze("map m: int[int] @percpu_array;\n"
+                     "probe p:e { m[pid()] = 1; }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(SEMA_MAP_ARRAY, r.ctx->maps[0]->kind);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+
+  r = analyze("map m: int[int] @percpu_hash;\nprobe p:e { m[pid()] = 1; }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(SEMA_MAP_HASH, r.ctx->maps[0]->kind);
+  ASSERT_TRUE(r.ctx->maps[0]->percpu);
+  release(r);
+}
+
+void test_map_kind_unknown_lists_the_kinds(test_suite_t *suite) {
+  result r = analyze("map m: int[int] @lru;\nprobe p:e { m[1] = 1; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "unknown map kind 'lru'") != NULL);
+  ASSERT_TRUE(strstr(first_message(r), "percpu_hash") != NULL);
+  release(r);
+}
+
+/* Reading a string back from a per-CPU map would mean picking one CPU. */
+void test_percpu_map_rejects_str_value(test_suite_t *suite) {
+  result r = analyze("map m: str[int] @percpu_hash;\n"
+                     "probe p:e { m[1] = \"x\"; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "per-CPU map needs an int value") !=
+              NULL);
+  release(r);
+}
+
+void test_map_hist_marks_the_map(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(1, r.ctx->map_count);
+  ASSERT_EQ(SEMA_AGG_HIST, r.ctx->maps[0]->aggregation);
+  release(r);
+}
+
+void test_map_hist_needs_int_key(test_suite_t *suite) {
+  result r = analyze("map m: int[str];\n"
+                     "probe p:e { m[comm()].hist(); }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "hist() needs an int key") != NULL);
+  release(r);
+}
+
+void test_map_hist_cannot_be_read(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); a := m[pid()]; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "is a histogram") != NULL);
+  release(r);
+}
+
+void test_map_hist_cannot_be_assigned(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); m[pid()] = 1; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "cannot be assigned") != NULL);
+  release(r);
+}
+
+void test_map_aggregations_do_not_mix(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); m[pid()].count(); }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "cannot mix aggregations") != NULL);
+  release(r);
+}
+
 void test_map_unknown_method(test_suite_t *suite) {
   result r = analyze("map m: int[str];\n"
                      "probe p:e { m[comm()].nope(); }");
@@ -352,7 +452,7 @@ void test_map_unknown_method(test_suite_t *suite) {
 void test_map_duplicate_declaration(test_suite_t *suite) {
   result r = analyze("map m: int[int];\n"
                      "map m: int[int];\n"
-                     "probe p:e { m[pid()] := 1; }");
+                     "probe p:e { m[pid()] = 1; }");
 
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "more than once") != NULL);
@@ -662,6 +762,16 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(map_value_type);
   TEST_CASE(map_shared_between_probes);
   TEST_CASE(map_count_method);
+  TEST_CASE(aggregation_maps_are_percpu);
+  TEST_CASE(plain_maps_are_not_percpu);
+  TEST_CASE(map_kind_names);
+  TEST_CASE(map_kind_unknown_lists_the_kinds);
+  TEST_CASE(percpu_map_rejects_str_value);
+  TEST_CASE(map_hist_marks_the_map);
+  TEST_CASE(map_hist_needs_int_key);
+  TEST_CASE(map_hist_cannot_be_read);
+  TEST_CASE(map_hist_cannot_be_assigned);
+  TEST_CASE(map_aggregations_do_not_mix);
   TEST_CASE(map_count_needs_int_value);
   TEST_CASE(map_unknown_method);
   TEST_CASE(map_duplicate_declaration);

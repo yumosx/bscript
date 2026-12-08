@@ -97,7 +97,7 @@ probe syscalls:sys_enter_execve {
 
 ### 变量与运算符
 
-使用 `:=` 声明变量。当前版本不支持给普通变量重新赋值。
+`:=` 用于声明变量，`=` 用于给已存在的变量赋值。同一次探针里重复声明同名变量会报错。
 
 ```c
 probe syscalls:sys_enter_execve {
@@ -185,11 +185,12 @@ bscript 使用内核 BTF 获取结构体字段偏移。kprobe 依赖内核函数
 
 ## BPF map
 
-map 可以按名称在多个探针之间共享。键放在方括号中，使用 `:=` 保存值：
+map 可以按名称在多个探针之间共享。map 已经由顶层的 `map` 语句声明过，所以向它写值
+是赋值，使用 `=`：
 
 ```c
 probe syscalls:sys_enter_open {
-    enter[pid()] := args->filename;
+    enter[pid()] = args->filename;
 }
 
 probe syscalls:sys_exit_open {
@@ -207,6 +208,32 @@ probe syscalls:sys_enter_execve {
 ```
 
 使用 map 计数时无需在每次事件中调用 `out()`；按 `Ctrl-C` 停止脚本后，bscript 会在用户态输出 map 的键和值。
+
+计数的 map 是 per-CPU 的：每个 CPU 各存一份值，累加因此不需要原子指令，两个 CPU
+也不会互相覆盖，打印时再把各 CPU 的副本相加。也可以直接声明这种存储：
+
+```c
+map cnt: int[int] @percpu_hash;    /* 每个 CPU 一个 value 槽 */
+map bins: int[int] @percpu_array;  /* 同上，但底层是数组 */
+```
+
+四种 kind 是 `hash`（默认）、`array`、`percpu_hash`、`percpu_array`。per-CPU 的
+map 只能存 `int`：字符串读回来时需要挑某个 CPU 的副本，语义不成立。
+
+`map[键].hist()` 则是直方图：内核按键值取 `1 + floor(log2(值))` 分桶，
+无论数值怎么分布 map 都只有几十项，退出时按桶画成条形图，负数落入 `< 0` 桶。
+
+```c
+probe syscalls:sys_exit_execve {
+    latency[comm()].hist();
+}
+```
+
+直方图只在退出时打印，不能当作普通值读取或赋值。
+
+`BEGIN` 与 `END` 各执行一次，都不在内核里跑：`BEGIN` 在任何 probe attach 之前，
+`END` 在跟踪停止之后、打印 map 之前。它们没有可 attach 的事件，因此不能使用
+`pid()` 等依赖当前进程的内建函数。
 
 ## 开发与测试
 

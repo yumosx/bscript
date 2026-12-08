@@ -1,4 +1,5 @@
 #include <linux/bpf.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -227,6 +228,7 @@ void test_emit_string_literal_zeroes_slot(test_suite_t *suite) {
 
 typedef struct fake_provider {
   int storage;
+  bool struct_fields; /* resolve `ptr->field` for kprobe tests */
 } fake_provider;
 
 static int fake_tracepoint_field(void *priv, const char *event,
@@ -245,18 +247,30 @@ static int fake_tracepoint_field(void *priv, const char *event,
 
 static int fake_struct_field(void *priv, const char *name, const char *field,
                              kernel_field *out) {
-  (void)priv;
+  fake_provider *fake = priv;
+
   (void)name;
   (void)field;
-  return -2;
+
+  if (!fake->struct_fields)
+    return -2;
+
+  memset(out, 0, sizeof(*out));
+  out->kind = KERNEL_FIELD_INT;
+  out->offset = 1152; /* an arbitrary struct offset */
+  out->size = 4;
+  out->is_signed = 1;
+  return 0;
 }
 
-static fixture build_with_storage(const char *source, int storage) {
+static fixture build_with_provider(const char *source, int storage,
+                                   bool struct_fields) {
   fake_provider *fake = xmalloc(sizeof(*fake));
   kernel_types *types = xcalloc(1, sizeof(*types));
   fixture f;
 
   fake->storage = storage;
+  fake->struct_fields = struct_fields;
   types->priv = fake;
   types->tracepoint_field = fake_tracepoint_field;
   types->struct_field = fake_struct_field;
@@ -285,6 +299,10 @@ static fixture build_with_storage(const char *source, int storage) {
   free(types);
   free(fake);
   return f;
+}
+
+static fixture build_with_storage(const char *source, int storage) {
+  return build_with_provider(source, storage, false);
 }
 
 void test_emit_string_pointer_field(test_suite_t *suite) {
@@ -330,8 +348,201 @@ void test_emit_string_inline_field(test_suite_t *suite) {
   release(f);
 }
 
+/*
+ * Every stack access must stay inside the 512-byte frame. A store to r10+0 is
+ * outside it and the verifier rejects the program.
+ */
+static bool stack_accesses_are_in_bounds(fixture f) {
+  size_t i;
+
+  for (i = 0; i < length(f); i++) {
+    struct bpf_insn insn = f.code->prog[i];
+    unsigned cls = BPF_CLASS(insn.code);
+
+    if ((cls == BPF_STX || cls == BPF_ST) && insn.dst_reg == BPF_REG_10) {
+      if (insn.off >= 0 || insn.off < -512)
+        return false;
+    }
+
+    if (cls == BPF_LDX && insn.src_reg == BPF_REG_10) {
+      if (insn.off >= 0 || insn.off < -512)
+        return false;
+    }
+  }
+
+  return true;
+}
+
+/* A constant key and its value each get their own frame slot. */
+void test_emit_map_constant_key(test_suite_t *suite) {
+  fixture f = build("map m: int[int];\nprobe p:e { m[7] = 1; }");
+  int16_t offsets[8];
+  size_t i, stores = 0;
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_TRUE(stack_accesses_are_in_bounds(f));
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_map_update_elem));
+
+  for (i = 0; i < length(f); i++) {
+    struct bpf_insn insn = f.code->prog[i];
+
+    if (insn.code == (BPF_STX | BPF_SIZE(BPF_DW) | BPF_MEM) &&
+        insn.dst_reg == BPF_REG_10 && stores < 8)
+      offsets[stores++] = insn.off;
+  }
+
+  ASSERT_TRUE(stores >= 2);
+  ASSERT_TRUE(offsets[0] != offsets[1]);
+  release(f);
+}
+
+/* A string key is copied into a slot as wide as the map declaration. */
+void test_emit_map_string_key(test_suite_t *suite) {
+  fixture f = build("map hits: int[str];\nprobe p:e { hits[comm()].count(); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_TRUE(stack_accesses_are_in_bounds(f));
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_map_lookup_elem));
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_map_update_elem));
+  release(f);
+}
+
+/* A missing key reads as 0: the miss path stores a zero into the value slot. */
+void test_emit_map_lookup_zeroes_missing_key(test_suite_t *suite) {
+  fixture f = build("map m: int[int];\nprobe p:e { a := m[1]; }");
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_TRUE(stack_accesses_are_in_bounds(f));
+
+  for (i = 0; i < length(f); i++) {
+    struct bpf_insn insn = f.code->prog[i];
+
+    if (insn.code != (BPF_JMP | BPF_JEQ | BPF_K) || insn.dst_reg != BPF_REG_0 ||
+        insn.imm != 0)
+      continue;
+
+    {
+      size_t target = i + 1 + (size_t)insn.off;
+
+      /* The jump lands on the miss path, not past the value. */
+      ASSERT_TRUE(target + 1 < length(f));
+      ASSERT_EQ(BPF_ALU64 | BPF_MOV | BPF_K, f.code->prog[target].code);
+      ASSERT_EQ(0, f.code->prog[target].imm);
+      ASSERT_EQ(BPF_STX | BPF_SIZE(BPF_DW) | BPF_MEM,
+                f.code->prog[target + 1].code);
+      ASSERT_EQ(BPF_REG_10, f.code->prog[target + 1].dst_reg);
+      release(f);
+      return;
+    }
+  }
+
+  ASSERT_TRUE(false);
+  release(f);
+}
+
+/* `argN` reads the C ABI register from the saved `struct pt_regs`.
+ * arg0 is rdi at offset 112; arg3 is rcx at 88, not r10 (the syscall ABI). */
+void test_emit_kprobe_argument(test_suite_t *suite) {
+  fixture f = build_with_provider(
+      "kprobe dev_queue_xmit { sk := (sk_buff*) arg0; out(\"%d\", sk->len); }",
+      KERNEL_STRING_INLINE, true);
+  bool loaded = false;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(0, f.ctx->error_count);
+
+  for (i = 0; i < length(f); i++) {
+    if (f.code->prog[i].code == (BPF_LDX | BPF_SIZE(BPF_DW) | BPF_MEM) &&
+        f.code->prog[i].src_reg == BPF_REG_9 && f.code->prog[i].off == 112)
+      loaded = true;
+  }
+
+  ASSERT_TRUE(loaded);
+  ASSERT_TRUE(stack_accesses_are_in_bounds(f));
+  release(f);
+
+  f = build_with_provider(
+      "kprobe f { p := (sk_buff*) arg3; out(\"%d\", p->len); }",
+      KERNEL_STRING_INLINE, true);
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(0, f.ctx->error_count);
+
+  loaded = false;
+  for (i = 0; i < length(f); i++) {
+    if (f.code->prog[i].code == (BPF_LDX | BPF_SIZE(BPF_DW) | BPF_MEM) &&
+        f.code->prog[i].src_reg == BPF_REG_9 && f.code->prog[i].off == 88)
+      loaded = true;
+    ASSERT_TRUE(f.code->prog[i].off != 56); /* never pt_regs.r10 */
+  }
+
+  ASSERT_TRUE(loaded);
+  release(f);
+}
+
+/* BEGIN and END are ordinary probe bodies; user space runs them directly. */
+void test_emit_begin_and_end(test_suite_t *suite) {
+  fixture f = build("BEGIN { out(\"begin %d\", 1); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
+  ASSERT_TRUE(has_exit(f));
+  release(f);
+
+  f = build("END { out(\"end %s\", \"done\"); }");
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
+  ASSERT_TRUE(has_exit(f));
+  release(f);
+}
+
+/* Each probe gets its own scope, so BEGIN and END must not share one. */
+void test_emit_begin_and_end_scopes(test_suite_t *suite) {
+  fixture f = build("map c: int[int];\n"
+                    "BEGIN { c[1].count(); }\n"
+                    "END { c[2].count(); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(2, f.ctx->scope_count); /* one per probe; maps live in global */
+  /* The fixture compiles the first probe, which is BEGIN. */
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_map_update_elem));
+  release(f);
+}
+
+/* Integers are signed, so ordering comparisons must use the signed jumps. */
+void test_emit_signed_ordering_jump(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := 0 - 5; if (a < 0) { out(\"neg\"); } }");
+  bool signed_lt = false, unsigned_lt = false;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  for (i = 0; i < length(f); i++) {
+    unsigned code = f.code->prog[i].code;
+
+    if (code == (BPF_JMP | BPF_JSLT | BPF_X) ||
+        code == (BPF_JMP | BPF_JSLT | BPF_K))
+      signed_lt = true;
+    if (code == (BPF_JMP | BPF_JLT | BPF_X) ||
+        code == (BPF_JMP | BPF_JLT | BPF_K))
+      unsigned_lt = true;
+  }
+
+  ASSERT_TRUE(signed_lt);
+  ASSERT_FALSE(unsigned_lt);
+  release(f);
+}
+
 TEST_SUITE(emit_tests) {
   TEST_CASE(emit_string_pointer_field);
+  TEST_CASE(emit_map_constant_key);
+  TEST_CASE(emit_map_string_key);
+  TEST_CASE(emit_map_lookup_zeroes_missing_key);
+  TEST_CASE(emit_kprobe_argument);
+  TEST_CASE(emit_signed_ordering_jump);
+  TEST_CASE(emit_begin_and_end);
+  TEST_CASE(emit_begin_and_end_scopes);
   TEST_CASE(emit_string_inline_field);
   TEST_CASE(emit_simple_arithmetic);
   TEST_CASE(emit_immediate_load);

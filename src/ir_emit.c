@@ -21,7 +21,6 @@
 
 typedef struct emitter {
   ebpf_t *code;
-  const ir_program *prog;
   size_t *label_pos; /* label id -> instruction index */
   size_t label_cap;
   size_t *jump_at; /* IR index -> instruction index of the jump */
@@ -97,23 +96,50 @@ static void store_reg(emitter *e, const ir_value *v, int reg) {
   }
 }
 
-/* Copies `size` bytes between stack slots. */
-static void copy_stack(emitter *e, int16_t dst, const ir_value *src,
-                       size_t size) {
-  size_t done = 0;
+/* Bytes the destination slot occupies; a store never leaves it. */
+static size_t store_span(const ir_insn *insn) {
+  size_t span = insn->dst->type.size;
 
-  if (src->loc_kind == IR_LOC_STACK) {
-    while (done < size) {
-      ebpf_emit(e->code, LDXDW(SCRATCH, src->offset + (int)done, BPF_REG_10));
-      ebpf_emit(e->code, STXDW(BPF_REG_10, dst + (int)done, SCRATCH));
-      done += 8;
-    }
+  if (span < insn->size)
+    span = insn->size;
+  if (span < 8)
+    span = 8;
+
+  return (span + 7) & ~(size_t)7;
+}
+
+/* Zeroes the stack slot at `dst`, which keeps padding and short strings well
+ * defined and gives the map keys a deterministic tail. */
+static void zero_slot(emitter *e, int16_t dst, size_t span) {
+  size_t done;
+
+  ebpf_emit(e->code, MOV_IMM(SCRATCH, 0));
+  for (done = 0; done < span; done += 8)
+    ebpf_emit(e->code, STXDW(BPF_REG_10, dst + (int)done, SCRATCH));
+}
+
+/*
+ * Writes `copy` bytes of `src` into the stack slot at `dst` and leaves the
+ * rest of the slot zeroed. `copy` is clamped to the source slot, so a short
+ * source is never read past its own storage.
+ */
+static void copy_stack(emitter *e, int16_t dst, size_t span,
+                       const ir_value *src, size_t copy) {
+  size_t done;
+
+  zero_slot(e, dst, span);
+
+  if (src->loc_kind != IR_LOC_STACK) {
+    /* Scalars and immediates have no memory of their own. */
+    load_reg(e, src, SCRATCH);
+    ebpf_emit(e->code, STXDW(BPF_REG_10, dst, SCRATCH));
     return;
   }
 
-  /* Scalars are widened to one 8-byte slot. */
-  load_reg(e, src, SCRATCH);
-  ebpf_emit(e->code, STXDW(BPF_REG_10, dst, SCRATCH));
+  for (done = 0; done < copy; done += 8) {
+    ebpf_emit(e->code, LDXDW(SCRATCH, src->offset + (int)done, BPF_REG_10));
+    ebpf_emit(e->code, STXDW(BPF_REG_10, dst + (int)done, SCRATCH));
+  }
 }
 
 static void emit_load_str(emitter *e, const ir_insn *insn) {
@@ -264,40 +290,63 @@ static void emit_load_ctx_str(emitter *e, const ir_insn *insn) {
   ebpf_emit(e->code, CALL(BPF_FUNC_probe_read_str));
 }
 
-/* Ensures a map key has a stack address, as required by the helpers. */
-static void materialize_key(emitter *e, const ir_value *key) {
-  /* Aggregates already live in a stack slot; only scalars need a spill. */
-  if (key->loc_kind == IR_LOC_STACK && key->type.kind == SEMA_TYPE_STR)
-    return;
-
-  load_reg(e, key, SCRATCH);
-  ebpf_emit(e->code, STXDW(BPF_REG_10, key->offset, SCRATCH));
-}
-
+/*
+ * bpf_map_lookup_elem returns a pointer to the value or NULL. A missing key
+ * reads as 0, so both paths write the destination slot: the hit path copies
+ * the value, the miss path leaves the slot zeroed. The NULL check comes before
+ * the copy because the verifier rejects an unguarded dereference.
+ */
 static void emit_map_lookup(emitter *e, const ir_insn *insn) {
-  materialize_key(e, insn->lhs);
+  size_t slot = insn->dst->type.size ? insn->dst->type.size : 8;
+  size_t value = insn->map->decl->value.size;
+  size_t copy = value && value < slot ? value : slot;
+  int words = (int)((copy + 7) / 8);
+  int slot_words = (int)((slot + 7) / 8);
+  size_t done;
+  int tail = slot_words > words ? 1 + (slot_words - words) : 0;
+
+  if (insn->dst->loc_kind != IR_LOC_STACK)
+    fatal("a map value needs a stack slot\n");
+  if (insn->lhs->loc_kind != IR_LOC_STACK)
+    fatal("a map key needs a stack slot\n");
 
   ebpf_emit_mapld(e->code, BPF_REG_1, insn->map->fd);
   ebpf_emit(e->code, MOV(BPF_REG_2, BPF_REG_10));
   ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_2, insn->lhs->offset));
   ebpf_emit(e->code, CALL(BPF_FUNC_map_lookup_elem));
 
-  /* The verifier requires a NULL check before any dereference. */
-  ebpf_emit(e->code, JMP_IMM(BPF_JEQ, SCRATCH, 0, 2));
-  ebpf_emit(e->code, LDXDW(SCRATCH, 0, SCRATCH));
-  store_reg(e, insn->dst, SCRATCH);
+  /* Skipped when the key is missing: the copy, the tail and the jump. */
+  ebpf_emit(e->code,
+            JMP_IMM(BPF_JEQ, SCRATCH, 0, (int16_t)(2 * words + tail + 1)));
+
+  for (done = 0; done < (size_t)words * 8; done += 8) {
+    ebpf_emit(e->code, LDXDW(BPF_REG_1, (int)done, SCRATCH));
+    ebpf_emit(e->code,
+              STXDW(BPF_REG_10, insn->dst->offset + (int)done, BPF_REG_1));
+  }
+
+  if (tail) {
+    /* The slot is wider than the map value: clear what is left. */
+    ebpf_emit(e->code, MOV_IMM(SCRATCH, 0));
+    for (done = (size_t)words * 8; done < (size_t)slot_words * 8; done += 8)
+      ebpf_emit(e->code,
+                STXDW(BPF_REG_10, insn->dst->offset + (int)done, SCRATCH));
+  }
+
+  ebpf_emit(e->code, JMP_IMM(BPF_JA, 0, 0, (int16_t)(slot_words + 1)));
+
+  /* Miss: the value reads as zero. */
+  zero_slot(e, insn->dst->offset, (size_t)slot_words * 8);
 }
 
+/*
+ * Both the key and the value reach the helper by address. Lowering already
+ * copied them into their own frame slots, sized like the map declaration.
+ */
 static void emit_map_update(emitter *e, const ir_insn *insn) {
-  materialize_key(e, insn->lhs);
-
-  if (insn->rhs->loc_kind == IR_LOC_STACK &&
-      insn->rhs->type.kind == SEMA_TYPE_STR) {
-    /* The value already occupies a suitable stack slot. */
-  } else {
-    load_reg(e, insn->rhs, SCRATCH);
-    ebpf_emit(e->code, STXDW(BPF_REG_10, insn->rhs->offset, SCRATCH));
-  }
+  if (insn->lhs->loc_kind != IR_LOC_STACK ||
+      insn->rhs->loc_kind != IR_LOC_STACK)
+    fatal("a map key and value need stack slots\n");
 
   ebpf_emit_mapld(e->code, BPF_REG_1, insn->map->fd);
   ebpf_emit(e->code, MOV(BPF_REG_2, BPF_REG_10));
@@ -323,7 +372,7 @@ static void emit_ring_output(emitter *e, const ir_insn *insn, int ring_fd) {
 }
 
 void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
-  emitter e = {.code = code, .prog = prog};
+  emitter e = {.code = code};
   size_t i;
 
   ebpf_emit(code, MOV(CTX, BPF_REG_1)); /* save the probe context */
@@ -344,9 +393,15 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
       load_reg(&e, insn->lhs, SCRATCH);
       store_reg(&e, insn->dst, SCRATCH);
       break;
-    case IR_STORE:
-      copy_stack(&e, insn->dst->offset, insn->lhs, insn->size);
+    case IR_STORE: {
+      size_t span = store_span(insn);
+      size_t copy = insn->size ? insn->size : span;
+
+      if (copy > span)
+        copy = span;
+      copy_stack(&e, insn->dst->offset, span, insn->lhs, copy);
       break;
+    }
     case IR_STORE_IMM:
       ebpf_emit(code, MOV_IMM(SCRATCH, insn->imm));
       ebpf_emit(code, STXDW(BPF_REG_10, insn->dst->offset, SCRATCH));

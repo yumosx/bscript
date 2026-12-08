@@ -156,15 +156,18 @@ typedef struct ir_program {
 | --- | --- |
 | 整数字面量 | `IR_LOAD_IMM`，位置为 `IR_LOC_IMM` |
 | 字符串字面量 | 写入栈槽的常量拷贝，位置为 `IR_LOC_STACK` |
+| `m[k]` 的 key/value | `needs_address`：无论常量还是临时值都强制分配栈槽，先 `IR_STORE`/`IR_STORE_IMM` 落写再调用 |
+| `m[k].hist()` 的桶号 | 无分支的二分：每步按「是否 ≥ 2^s」把 0 或 s 移入，避免 6 个条件分支 |
 | `a + b` | `IR_ALU`，左值若为 IMM 则折叠 |
-| `a == b` | `IR_CMP`，结果 0/1 |
+| `a == b` | `IR_CMP`，结果 0/1；大小比较用有符号跳转（`JSGT/JSGE/JSLT/JSLE`），因为整数是 64 位有符号 |
 | `args->f` | `IR_LOAD_CTX`，偏移取 `sema_type.offset` |
 | `ptr->f` | `IR_PROBE_READ`，目标为栈槽 |
 | `pid()` 等 | `IR_HELPER`，结果先落 R0 再保存 |
 | `comm()` | `IR_HELPER get_current_comm`，目标栈槽 |
-| `m[k]` 读 | `IR_MAP_LOOKUP` + 空指针检查 + 值拷贝 |
-| `m[k] = v` | `IR_MAP_UPDATE` |
-| `m[k].count()` | lookup → 若空则初始化 → 加一 → update |
+| `m[k]` 读 | key 写自己的槽 → `IR_MAP_LOOKUP`（空指针检查后拷贝，缺失键得 0） |
+| `m[k] = v` | key 与 value 各写自己的槽 → `IR_MAP_UPDATE` |
+| `m[k].count()` | lookup → 若空则初始化 → 加一 → update；map 是 per-CPU，各 CPU 只写自己的槽 |
+| `m[k].hist()` | key 先取 log2 桶号（0 表示负数），其余同 `count()`；map 的核键固定 8 字节 |
 | `out(...)` | 按 `sema_record` 逐字段写槽 → `IR_EMIT` |
 | `if` | `IR_JMP_FALSE` + 标签 |
 | `unroll` | lowering 时展开，无 IR 结构 |
@@ -215,7 +218,7 @@ r10 - 512    └─────────────────────�
 | R1–R5 | helper 参数，调用前逐条装载 |
 | R6–R9 | 可分配的标量值，被调用者保存 |
 | R10 | 帧指针，只读 |
-| R9 | 若需保留 `ctx` 指针则固定占用，不参与分配（现有 `BPF_CTX_REG`） |
+| R9 | 若需保留 `ctx` 指针则固定占用，不参与分配（`ir_emit.c` 的 `CTX`） |
 
 `ctx` 是否常驻 R9 由 probe 类型决定：tracepoint 与 kprobe 都需要读参数，
 因此默认占用，实际可分配为 R6–R8 三个。
@@ -328,7 +331,7 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 | 来源 | 读取方式 |
 | --- | --- |
 | tracepoint `args->f` | `LDX` 自 `ctx + sema_type.offset`，按 `size` 选宽度；`const char *` 字段先取出地址再 `probe_read_str` |
-| kprobe `argN` | 从 `pt_regs` 经 `arch_reg_arg(N)` 得到寄存器偏移，`LDXDW` 取址 |
+| kprobe `argN` | 从 `pt_regs` 经 `arch_reg_arg(N)` 得到寄存器偏移，`LDXDW` 取址；只覆盖 C ABI 的 6 个寄存器参数（`di si dx cx r8 r9`） |
 | kprobe `ptr->f` | `bpf_probe_read_kernel(dst, size, ptr + offset)` |
 
 字符串字段区分“地址即数据”（tracepoint 的 `char comm[16]`）与
@@ -338,18 +341,31 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 ## 七、运行时构建顺序
 
 ```
-1. 读取全部 sema_map，创建内核 map，得到 fd 表
-2. evpipe_init() 创建 perf event array
-3. 每个 probe：
+1. 创建 ring buffer map 与全部 sema_map，得到 fd 表
+2. 注册 out() 记录（按 sema_record.id 索引，含 if/unroll 内的调用）
+3. BEGIN：编译 → bpf_prog_load(RAW_TRACEPOINT) → BPF_PROG_TEST_RUN
+4. 每个 trace probe：
    a. lowering + 分配 + emission 得到指令流
-   b. 解析 traceid（tracepoint 读 id 文件，kprobe 注册 kprobe event）
-   c. bpf_prog_load()，失败时打印 verifier 日志
-   d. attach 到 perf event
-4. ring_output_loop()，用户态按 call id 与 sema_record 解码
-5. END 中引用的 map 在退出时 dump
+   b. 解析 traceid（tracepoint 读 tracefs 的 id 文件，kprobe 注册 kprobe event）
+   c. 失败时只打印诊断并跳过该 probe，不结束进程
+   d. bpf_prog_load()，失败时打印 verifier 日志；成功后 attach 到 perf event
+5. END：编译 → load，先不运行
+6. ring_output_loop()，用户态按 call id 与 sema_record 解码
+7. 运行已加载的 END，drain ring 让 END 的输出先于 map 落地
+8. dump map（`map_print`），直方图按 log2 桶渲染
 ```
 
-map 必须先于程序加载创建，因为指令里要烧入 fd。
+per-CPU map 在 dump 时先按 CPU 求和：`bpf_map_lookup_elem` 对 per-CPU map
+返回 `possible_cpus` 份 value 槽（每槽按 8 字节向上取整），`map_print` 用
+`libbpf_num_possible_cpus()` 拿槽数再累加。槽数必须与内核一致，用
+`_SC_NPROCESSORS_ONLN` 会少算离线 CPU 的槽。array map 的每个 key 都预先存在，
+所以 dump 时跳过值为 0 的槽，否则会打印上千行未写入的 0。
+
+map 必须先于程序加载创建，因为指令里要烧入 fd；BEGIN 排在任何 attach
+之前，才能为后续 probe 预填 map。`BEGIN`/`END` 没有可 attach 的内核事件，
+由用户态用 `BPF_PROG_TEST_RUN` 执行——这也是内核唯一允许用户态直接运行
+的程序类型（raw tracepoint）。没有可 attach 的 probe 时（例如脚本只有
+`BEGIN`/`END`），跳过 6 直接执行 7。
 
 ## 八、测试策略
 
