@@ -22,11 +22,25 @@
 #define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
 #define SEMA_STACK_BUDGET 512
 #define SEMA_MAX_MAP_VALUE 512
+/*
+ * Nested counted loops cost the verifier a full walk per level, so the depth is
+ * capped rather than left to run out of instructions.
+ */
+#define SEMA_MAX_LOOP_NESTING 4
+/*
+ * The verifier walks a counted loop iteration by iteration until a state
+ * repeats, so a wide constant range turns into verifier time. Above this trip
+ * count the script still compiles, but the cost is worth a warning.
+ */
+#define SEMA_FOR_TRIP_WARNING 4096
 
 typedef struct analyzer {
   sema_ctx *ctx;
   sema_scope *scope;
   const node_t *probe; /* NULL while reading top-level declarations */
+  /* Variables of the loops being analyzed now, outermost first. */
+  const char *loop_vars[SEMA_MAX_LOOP_NESTING];
+  size_t loop_depth;
 } analyzer;
 
 typedef enum probe_kind {
@@ -909,6 +923,97 @@ static void analyze_assignment(analyzer *a, const node_t *assign) {
   error(a, target->pos, "an assignment target must be a variable or map");
 }
 
+/*
+ * A `for` loop binds its variable to an int range. Scopes are flat, so the name
+ * stays bound after the loop, exactly like a variable declared with `:=`; a
+ * second loop may reuse it, and rebinding is allowed as long as the type stays
+ * int, because every reference to one name shares one frame slot.
+ *
+ * `for (kv : map)` parses but does not compile: iterating a map needs
+ * bpf_for_each_map_elem, and that helper takes a callback, that is, a second BPF
+ * function described by BTF func_info. The backend emits a single function per
+ * probe and carries no BTF, so the form is rejected here instead of failing the
+ * verifier later.
+ */
+static void analyze_for(analyzer *a, const node_t *stmt) {
+  const node_t *var = stmt->for_loop.var;
+  const node_t *item;
+  sema_symbol *existing;
+  sema_type start, end;
+  size_t i;
+
+  if (stmt->for_loop.iterable) {
+    unsupported(a, stmt->pos,
+                "for over a map needs bpf_for_each_map_elem and a BTF callback; "
+                "only a range is supported: for (%s : start..end)",
+                var->name);
+    return;
+  }
+
+  if (a->loop_depth >= SEMA_MAX_LOOP_NESTING) {
+    error(a, stmt->pos, "for loops nest at most %d deep",
+          SEMA_MAX_LOOP_NESTING);
+    return;
+  }
+
+  for (i = 0; i < a->loop_depth; i++) {
+    if (strcmp(a->loop_vars[i], var->name) == 0) {
+      error(a, var->pos, "'%s' is already the variable of an enclosing loop",
+            var->name);
+      return;
+    }
+  }
+
+  start = analyze_expr(a, stmt->for_loop.start);
+  if (start.kind != SEMA_TYPE_INT && start.kind != SEMA_TYPE_ERROR)
+    error(a, stmt->for_loop.start->pos, "for range start must be int, got %s",
+          sema_type_name(&start));
+
+  end = analyze_expr(a, stmt->for_loop.end);
+  if (end.kind != SEMA_TYPE_INT && end.kind != SEMA_TYPE_ERROR)
+    error(a, stmt->for_loop.end->pos, "for range end must be int, got %s",
+          sema_type_name(&end));
+
+  if (stmt->for_loop.start->type == NODE_INT &&
+      stmt->for_loop.end->type == NODE_INT) {
+    size_t first = stmt->for_loop.start->integer;
+    size_t last = stmt->for_loop.end->integer;
+
+    if (last > first && last - first > SEMA_FOR_TRIP_WARNING)
+      sema_report(a->ctx, SEMA_DIAG_WARNING, SEMA_DIAG_SCRIPT, stmt->pos,
+                  "for loop runs %zu times; the verifier walks every "
+                  "iteration, so keep the count small",
+                  last - first);
+  }
+
+  if (sema_find_map(a->ctx, var->name)) {
+    error(a, var->pos, "'%s' is a declared map and cannot be a variable",
+          var->name);
+    return;
+  }
+
+  existing = sema_scope_lookup_local(a->scope, var->name);
+  if (existing && existing->type.kind != SEMA_TYPE_INT) {
+    error(a, var->pos, "'%s' is already %s; a for variable must be int",
+          var->name, sema_type_name(&existing->type));
+    return;
+  }
+
+  if (!existing)
+    sema_scope_declare(a->scope, var->name, SEMA_SYMBOL_VAR, sema_type_int,
+                       var->pos);
+
+  (void)record_borrowed(a, var, &sema_type_int);
+
+  a->loop_vars[a->loop_depth++] = var->name;
+
+  LIST_FOR_EACH(item, stmt->for_loop.stmts) {
+    analyze_statement(a, item);
+  }
+
+  a->loop_depth--;
+}
+
 static void analyze_statement(analyzer *a, const node_t *stmt) {
   const node_t *item;
   sema_type type;
@@ -941,6 +1046,9 @@ static void analyze_statement(analyzer *a, const node_t *stmt) {
     LIST_FOR_EACH(item, stmt->unroll.stmts) {
       analyze_statement(a, item);
     }
+    break;
+  case NODE_FOR:
+    analyze_for(a, stmt);
     break;
   case NODE_EXPR:
     if (stmt->expr.opcode == OP_METHOD) {

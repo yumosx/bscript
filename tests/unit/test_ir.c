@@ -174,6 +174,108 @@ void test_lower_output_record(test_suite_t *suite) {
   release(f);
 }
 
+void test_lower_for_back_edge(test_suite_t *suite) {
+  fixture f = build("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  const ir_insn *test = NULL, *jmp = NULL;
+  size_t i, check = 0, back = 0;
+
+  ASSERT_NOT_NULL(f.prog);
+  /* One test at the header, one exit and one back edge. */
+  ASSERT_EQ(2, count_op(f, IR_LABEL));
+  ASSERT_EQ(1, count_op(f, IR_JMP_FALSE));
+  ASSERT_EQ(1, count_op(f, IR_JMP));
+
+  for (i = 0; i < f.prog->count; i++) {
+    const ir_insn *insn = &f.prog->insns[i];
+
+    if (insn->op == IR_CMP)
+      test = insn;
+    if (insn->op == IR_JMP)
+      jmp = insn;
+  }
+
+  ASSERT_NOT_NULL(test);
+  ASSERT_NOT_NULL(jmp);
+  ASSERT_EQ(BPF_JSGE, test->imm);
+
+  /* The back edge points at the header, so the offset is negative. */
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == IR_LABEL && f.prog->insns[i].imm == jmp->imm)
+      check = i;
+    if (&f.prog->insns[i] == jmp)
+      back = i;
+  }
+
+  ASSERT_TRUE(check < back);
+  release(f);
+}
+
+void test_lower_for_emits_body_once(test_suite_t *suite) {
+  /* The trip count is checked at run time, so the body is emitted once. */
+  fixture f = build("probe p:e { for (i : 0..100) { out(\"%d\", i); } }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_op(f, IR_EMIT));
+  release(f);
+}
+
+void test_lower_for_end_evaluated_once(test_suite_t *suite) {
+  /* The end is copied before the first iteration, so it cannot drift. */
+  fixture f =
+      build_allocated("probe p:e { n := 3; for (i : 0..n) { out(\"%d\", i); } }");
+  const ir_insn *cmp = NULL;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == IR_CMP)
+      cmp = &f.prog->insns[i];
+  }
+
+  ASSERT_NOT_NULL(cmp);
+  /* A constant end needs no copy; a variable one is read from its own slot. */
+  ASSERT_EQ(IR_LOC_STACK, cmp->rhs->loc_kind);
+  release(f);
+}
+
+void test_lower_for_pins_loop_variable(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  ir_value *var = find_named(f, "i");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_NOT_NULL(var);
+  ASSERT_TRUE(var->needs_address);
+  ASSERT_EQ(IR_LOC_STACK, var->loc_kind);
+  release(f);
+}
+
+void test_lower_for_pins_variables_of_the_body(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { s := 0; for (i : 0..3) { s = s + i; }"
+                              " out(\"%d\", s); }");
+  ir_value *sum = find_named(f, "s");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_NOT_NULL(sum);
+  /* `s` is live across the back edge, so it keeps its frame slot. */
+  ASSERT_TRUE(sum->needs_address);
+  ASSERT_EQ(IR_LOC_STACK, sum->loc_kind);
+
+  /* The value written by the last iteration is what the exit reads. */
+  ASSERT_EQ(1, count_op(f, IR_EMIT));
+  release(f);
+}
+
+void test_lower_for_nested(test_suite_t *suite) {
+  fixture f = build("probe p:e { for (i : 0..2) { for (j : 0..2) {"
+                    " out(\"%d %d\", i, j); } } }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(2, count_op(f, IR_JMP));
+  ASSERT_EQ(4, count_op(f, IR_LABEL));
+  ASSERT_EQ(1, count_op(f, IR_EMIT));
+  release(f);
+}
+
 /* Allocation */
 
 void test_alloc_stack_slot(test_suite_t *suite) {
@@ -294,6 +396,12 @@ TEST_SUITE(ir_tests) {
   TEST_CASE(lower_unroll_expands);
   TEST_CASE(lower_map_update);
   TEST_CASE(lower_output_record);
+  TEST_CASE(lower_for_back_edge);
+  TEST_CASE(lower_for_emits_body_once);
+  TEST_CASE(lower_for_end_evaluated_once);
+  TEST_CASE(lower_for_pins_loop_variable);
+  TEST_CASE(lower_for_pins_variables_of_the_body);
+  TEST_CASE(lower_for_nested);
 
   TEST_CASE(alloc_stack_slot);
   TEST_CASE(alloc_register_for_short_range);

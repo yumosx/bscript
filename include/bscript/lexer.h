@@ -30,6 +30,7 @@
   TYPE(TOKEN_IF, "If")                                                         \
   TYPE(TOKEN_ELSE, "Else")                                                     \
   TYPE(TOKEN_UNROLL, "Unroll")                                                 \
+  TYPE(TOKEN_FOR, "For")                                                       \
   TYPE(TOKEN_DECLARE, "Declare")                                               \
   TYPE(TOKEN_PLUS, "Plus")                                                     \
   TYPE(TOKEN_STAR, "Star")                                                     \
@@ -42,6 +43,7 @@
   TYPE(TOKEN_AT, "At")                                                         \
   TYPE(TOKEN_ACCESS, "Access")                                                 \
   TYPE(TOKEN_DOT, "Dot")                                                       \
+  TYPE(TOKEN_RANGE, "Range")                                                   \
   TYPE(TOKEN_EOF, "End of File")
 
 #define TYPE(_type, _typestr) _type,

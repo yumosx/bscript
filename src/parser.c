@@ -625,12 +625,85 @@ static node_t *parse_unroll_statement(parser_t *parser) {
   return node_unroll_new(count, stmts);
 }
 
+/*
+ * `for (i : start..end) { ... }` counts over a range, and `for (kv : map)`
+ * names a single iterable. Both forms start with one expression; only a `..`
+ * turns it into a range, so the second expression decides which shape the node
+ * gets and semantic analysis reports the iterable it cannot handle.
+ *
+ * `..` is not an operator: the expression parser stops at it because it has no
+ * binding power, which keeps `start..end` from being read as two comparisons.
+ */
+static node_t *parse_for_statement(parser_t *parser) {
+  source_pos_t pos = current(parser)->pos;
+  source_pos_t var_pos;
+  char *name;
+  node_t *var, *first, *end = NULL, *stmts, *result;
+
+  shift(parser); /* 'for' */
+
+  if (!expect_token(parser, TOKEN_LEFT_PAREN))
+    return NULL;
+
+  if (!at(parser, TOKEN_IDENT))
+    return unexpected(parser, TOKEN_IDENT);
+
+  var_pos = current(parser)->pos;
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name)
+    return NULL;
+
+  var = node_var_new(name);
+  var->pos = var_pos;
+
+  if (!expect_token(parser, TOKEN_COLON)) {
+    free_node(var);
+    return NULL;
+  }
+
+  first = parse_expression(parser, PREC_LOWEST);
+  if (!first) {
+    free_node(var);
+    return NULL;
+  }
+
+  if (match(parser, TOKEN_RANGE)) {
+    end = parse_expression(parser, PREC_LOWEST);
+    if (!end) {
+      free_node(var);
+      free_node(first);
+      return NULL;
+    }
+  }
+
+  if (!expect_token(parser, TOKEN_RIGHT_PAREN)) {
+    free_node(var);
+    free_node(first);
+    free_node(end);
+    return NULL;
+  }
+
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser)) {
+    free_node(var);
+    free_node(first);
+    free_node(end);
+    return NULL;
+  }
+
+  result = node_for_new(var, end ? first : NULL, end, end ? NULL : first, stmts);
+  result->pos = pos;
+  return result;
+}
+
 static node_t *parse_statement(parser_t *parser) {
   switch (current_type(parser)) {
   case TOKEN_IF:
     return parse_if_statement(parser);
   case TOKEN_UNROLL:
     return parse_unroll_statement(parser);
+  case TOKEN_FOR:
+    return parse_for_statement(parser);
   default:
     return parse_simple_statement(parser);
   }

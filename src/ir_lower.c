@@ -25,6 +25,8 @@ typedef struct lower {
   ir_program *prog;
   sema_ctx *ctx;
   sema_scope *scope;
+  /* Counted loops being lowered now; any depth pins variables to the frame. */
+  unsigned loop_depth;
 } lower;
 
 static ir_value *lower_expr(lower *l, const node_t *node);
@@ -131,6 +133,16 @@ static ir_value *lower_var(lower *l, const node_t *node) {
     return lower_temp(l, node); /* error already reported by sema */
 
   value = lower_symbol_value(l, node, symbol);
+
+  /*
+   * A variable read or written inside a loop is live across the back edge,
+   * which its linear live range cannot express: the allocator would see the
+   * value die at its last use in the body and hand the register to a temporary
+   * that the next iteration overwrites. Such variables keep their frame slot.
+   */
+  if (l->loop_depth)
+    value->needs_address = true;
+
   ir_use(l->prog, value);
   return value;
 }
@@ -605,6 +617,112 @@ static void lower_output(lower *l, const node_t *call) {
   }
 }
 
+/*
+ * A counted loop over `start..end`, with the end exclusive as in bpftrace:
+ * `for (i : 0..3)` runs for 0, 1 and 2. The body is emitted once and the back
+ * edge jumps to the test, so the kernel sees a bounded loop:
+ *
+ *   i = start
+ *   Lcheck: cond = i >= end ; if !cond goto Lend
+ *           body
+ *           i = i + 1 ; goto Lcheck
+ *   Lend:
+ *
+ * The verifier proves termination from the trip count, so `end` has to be a
+ * value it can bound; a bound read from a map may be rejected at load time.
+ */
+static void lower_for(lower *l, const node_t *stmt) {
+  const node_t *var_node = stmt->for_loop.var;
+  const node_t *item;
+  sema_symbol *symbol;
+  ir_value *var, *bound, *cond, *one;
+  int check_label, end_label;
+  ir_insn *insn;
+
+  if (stmt->for_loop.iterable)
+    return; /* semantic analysis already rejected the iterable */
+
+  symbol = sema_scope_lookup(l->scope, var_node->name);
+  if (!symbol)
+    return; /* semantic analysis already reported the variable */
+
+  /*
+   * The loop variable outlives one iteration and is both defined and read
+   * around the back edge, so it always lives in its frame slot.
+   */
+  var = lower_symbol_value(l, var_node, symbol);
+  var->needs_address = true;
+
+  lower_assign_value(l, var, lower_expr(l, stmt->for_loop.start), stmt->pos);
+
+  /*
+   * `end` is evaluated once, before the first iteration, so a body that changes
+   * one of its operands cannot move the trip count. A constant needs no copy.
+   */
+  bound = lower_expr(l, stmt->for_loop.end);
+  if (bound->loc_kind != IR_LOC_IMM) {
+    ir_value *copy = ir_new_value(l->prog, sema_type_int, stmt->for_loop.end);
+
+    /* Read once per iteration, so it is live across the back edge as well. */
+    copy->needs_address = true;
+
+    ir_use(l->prog, bound);
+
+    insn = ir_emit(l->prog, IR_MOV, stmt->pos);
+    insn->dst = copy;
+    insn->lhs = bound;
+    ir_define(l->prog, copy);
+    bound = copy;
+  }
+
+  check_label = ir_new_label(l->prog);
+  end_label = ir_new_label(l->prog);
+
+  insn = ir_emit(l->prog, IR_LABEL, stmt->pos);
+  insn->imm = check_label;
+
+  /* `cond` is materialised per iteration; the values are signed 64-bit. */
+  cond = ir_new_value(l->prog, sema_type_int, NULL);
+  ir_use(l->prog, var);
+  ir_use(l->prog, bound);
+
+  insn = ir_emit(l->prog, IR_CMP, stmt->pos);
+  insn->dst = cond;
+  insn->lhs = var;
+  insn->rhs = bound;
+  insn->imm = BPF_JSGE;
+  ir_define(l->prog, cond);
+
+  ir_use(l->prog, cond);
+
+  insn = ir_emit(l->prog, IR_JMP_FALSE, stmt->pos);
+  insn->lhs = cond;
+  insn->imm = end_label;
+
+  l->loop_depth++;
+  LIST_FOR_EACH(item, stmt->for_loop.stmts) {
+    lower_stmt(l, item);
+  }
+  l->loop_depth--;
+
+  one = ir_new_imm(l->prog, 1);
+  ir_use(l->prog, var);
+  ir_use(l->prog, one);
+
+  insn = ir_emit(l->prog, IR_ALU, stmt->pos);
+  insn->dst = var;
+  insn->lhs = var;
+  insn->rhs = one;
+  insn->imm = BPF_ADD;
+  ir_define(l->prog, var);
+
+  insn = ir_emit(l->prog, IR_JMP, stmt->pos);
+  insn->imm = check_label;
+
+  insn = ir_emit(l->prog, IR_LABEL, stmt->pos);
+  insn->imm = end_label;
+}
+
 static void lower_stmt(lower *l, const node_t *stmt) {
   ir_insn *insn;
 
@@ -663,6 +781,9 @@ static void lower_stmt(lower *l, const node_t *stmt) {
     }
     break;
   }
+  case NODE_FOR:
+    lower_for(l, stmt);
+    break;
   case NODE_EXPR:
     if (stmt->expr.opcode == OP_METHOD) {
       /*

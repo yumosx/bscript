@@ -13,9 +13,10 @@
 /*
  * Linear three-address IR for one probe.
  *
- * There is no SSA and no general CFG: the DSL has no loops, so a value's live
- * range is just [def_index, last_use] in a linear instruction sequence. See
- * docs/ir-design.md.
+ * There is no SSA and no general CFG: the only backward jump is the back edge of
+ * a counted for loop, whose loop variable and body-side variables are pinned to
+ * the frame, so a value's live range is still [def_index, last_use] over a
+ * linear instruction sequence. See docs/ir-design.md.
  */
 
 typedef enum ir_loc_kind {

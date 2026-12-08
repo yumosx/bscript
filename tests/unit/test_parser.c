@@ -435,6 +435,58 @@ void test_unroll_statement(test_suite_t *suite) {
   free_node_list(head);
 }
 
+void test_for_range_statement(test_suite_t *suite) {
+  node_t *head = parse_source("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  node_t *node = head->probe.stmts;
+
+  ASSERT_EQ(NODE_FOR, node->type);
+  ASSERT_EQ(NODE_VAR, node->for_loop.var->type);
+  ASSERT_STR_EQ("i", node->for_loop.var->name);
+  ASSERT_EQ(NODE_INT, node->for_loop.start->type);
+  ASSERT_EQ(0, node->for_loop.start->integer);
+  ASSERT_EQ(NODE_INT, node->for_loop.end->type);
+  ASSERT_EQ(3, node->for_loop.end->integer);
+  ASSERT_NULL(node->for_loop.iterable);
+  ASSERT_STR_EQ("out", node->for_loop.stmts->name);
+  free_node_list(head);
+}
+
+void test_for_iterable_statement(test_suite_t *suite) {
+  node_t *head = parse_source("map m: int[int];"
+                              "probe p:e { for (kv : m) { } }");
+  node_t *node = head->next->probe.stmts;
+
+  ASSERT_EQ(NODE_FOR, node->type);
+  ASSERT_STR_EQ("kv", node->for_loop.var->name);
+  ASSERT_NULL(node->for_loop.start);
+  ASSERT_NULL(node->for_loop.end);
+  ASSERT_STR_EQ("m", node->for_loop.iterable->name);
+  free_node_list(head);
+}
+
+void test_for_range_with_expressions(test_suite_t *suite) {
+  node_t *head = parse_source("probe p:e { n := 3; for (i : n..n+1) { } }");
+  node_t *node = head->probe.stmts->next;
+
+  ASSERT_EQ(NODE_FOR, node->type);
+  ASSERT_EQ(NODE_VAR, node->for_loop.start->type);
+  ASSERT_STR_EQ("n", node->for_loop.start->name);
+  ASSERT_EQ(NODE_EXPR, node->for_loop.end->type);
+  ASSERT_EQ(OP_ADD, node->for_loop.end->expr.opcode);
+  free_node_list(head);
+}
+
+void test_for_nested(test_suite_t *suite) {
+  node_t *head = parse_source("probe p:e { for (i : 0..2) { for (j : 0..2) { } } }");
+  node_t *outer = head->probe.stmts;
+
+  ASSERT_EQ(NODE_FOR, outer->type);
+  ASSERT_EQ(NODE_FOR, outer->for_loop.stmts->type);
+  ASSERT_STR_EQ("j", outer->for_loop.stmts->for_loop.var->name);
+  ASSERT_NULL(outer->for_loop.stmts->next);
+  free_node_list(head);
+}
+
 void test_cast_initializer(test_suite_t *suite) {
   node_t *head = parse_source("kprobe f { sk := (sk_buff*) arg0; }");
   node_t *dec = head->probe.stmts;
@@ -639,6 +691,10 @@ TEST_SUITE(parser_tests) {
   TEST_CASE(if_else_statement);
   TEST_CASE(else_if_chain);
   TEST_CASE(unroll_statement);
+  TEST_CASE(for_range_statement);
+  TEST_CASE(for_iterable_statement);
+  TEST_CASE(for_range_with_expressions);
+  TEST_CASE(for_nested);
   TEST_CASE(cast_initializer);
   TEST_CASE(comments_and_whitespace);
   TEST_CASE(error_missing_block);

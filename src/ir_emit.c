@@ -475,10 +475,13 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
     target = e.label_pos[label];
     offset = (long)target - (long)at - 1;
 
-    if (offset < 0)
-      fatal("eBPF does not allow backward jumps (label L%d)\n", label);
-    if (offset > INT16_MAX)
-      fatal("jump offset too large\n");
+    /*
+     * A negative offset is the back edge of a for loop. The verifier accepts it
+     * when it can bound the trip count, which lowering guarantees for a range
+     * whose end it can prove.
+     */
+    if (offset < INT16_MIN || offset > INT16_MAX)
+      fatal("jump to L%d is out of range\n", label);
 
     code->prog[at].off = (int16_t)offset;
   }

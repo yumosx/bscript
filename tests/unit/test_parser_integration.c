@@ -246,6 +246,20 @@ static void dump_node(text_buffer_t *buffer, const node_t *node) {
     dump_list(buffer, node->unroll.stmts);
     buffer_append(buffer, ")");
     break;
+  case NODE_FOR:
+    buffer_append(buffer, "(for ");
+    dump_node(buffer, node->for_loop.var);
+    buffer_append(buffer, " ");
+    if (node->for_loop.iterable) {
+      dump_node(buffer, node->for_loop.iterable);
+    } else {
+      dump_node(buffer, node->for_loop.start);
+      buffer_append(buffer, "..");
+      dump_node(buffer, node->for_loop.end);
+    }
+    dump_list(buffer, node->for_loop.stmts);
+    buffer_append(buffer, ")");
+    break;
   case NODE_CAST:
     buffer_append(buffer, "(cast %s %s)", string_name(node->cast.name),
                   string_name(node->cast.value));
@@ -493,6 +507,27 @@ static const script_case_t script_cases[] = {
     {"unroll_empty_body", "probe p:e { unroll 2 { } }",
      "(probe \"p/e\" (unroll 2))"},
 
+    {"for_range", "probe p:e { for (i : 0..3) { out(\"%d\", i); } }",
+     "(probe \"p/e\" (for $i 0..3 (call out \"%d\" $i)))"},
+
+    {"for_range_empty_body", "probe p:e { for (i : 0..2) { } }",
+     "(probe \"p/e\" (for $i 0..2))"},
+
+    {"for_range_variable_bounds", "probe p:e { n := 4; for (i : 1..n) { } }",
+     "(probe \"p/e\" (decl $n 4) (for $i 1..$n))"},
+
+    {"for_nested",
+     "probe p:e { for (i : 0..2) { for (j : 0..2) { out(\"%d\", j); } } }",
+     "(probe \"p/e\" (for $i 0..2 (for $j 0..2 (call out \"%d\" $j))))"},
+
+    {"for_over_map", "map m: int[int];\nprobe p:e { for (kv : m) { } }",
+     "(map-decl $m hash int int) (probe \"p/e\" (for $kv $m))"},
+
+    {"for_then_statement",
+     "probe p:e { for (sum : 0..3) { out(\"%d\", sum); } out(\"done\"); }",
+     "(probe \"p/e\" (for $sum 0..3 (call out \"%d\" $sum)) (call out "
+     "\"done\"))"},
+
     {"cast_initializer", "kprobe f { sk := (sk_buff*) arg0; }",
      "(kprobe \"f\" (decl $sk (cast sk_buff arg0)))"},
 
@@ -557,6 +592,12 @@ static const error_case_t error_cases[] = {
      "expected Left Brace"},
     {"error_unroll_without_count", "probe p:e { unroll { } }", "expected Int"},
     {"error_unroll_without_block", "probe p:e { unroll 2 out(\"x\"); }",
+     "expected Left Brace"},
+    {"error_for_without_variable", "probe p:e { for (: 0..2) { } }",
+     "expected Ident"},
+    {"error_for_without_colon", "probe p:e { for (i 0..2) { } }",
+     "expected Colon"},
+    {"error_for_without_block", "probe p:e { for (i : 0..2) out(\"x\"); }",
      "expected Left Brace"},
     {"error_cast_without_star", "kprobe f { sk := (sk_buff) arg0; }",
      "expected Star"},

@@ -124,6 +124,20 @@ probe syscalls:sys_enter_mmap {
 }
 ```
 
+### 循环语句
+
+`for (变量 : 起点..终点)` 是计数循环，终点是开区间，所以 `0..3` 依次取 0、1、2。起点与终点是 `INT` 表达式，终点在进入循环前求值一次。
+
+```c
+probe syscalls:sys_enter_execve {
+    for (i : 0..3) {
+        out("i: %d, comm: %s\n", i, comm());
+    }
+}
+```
+
+循环变量按 `:=` 的规则声明在当前探针里，循环结束后仍然可见，两个循环可以复用同名的循环变量。循环最多嵌套 4 层，内层不能复用外层的循环变量。`for (变量 : map)` 的遍历写法语法上可用，但目前运行时只支持区间。
+
 ### 内置函数
 
 | 函数 | 返回值 |
@@ -277,7 +291,8 @@ bscript/
 - [内存追踪](examples/tracepoint/mmap.bs)：记录 `mmap` 的长度和文件描述符；
 - [文件打开](examples/tracepoint/open.bs)：记录打开文件的路径；
 - [缺页异常](examples/tracepoint/fault.bs)：按进程统计用户态缺页异常；
-- [内核缺页处理](examples/kprobe/file_fault.bs)：通过 kprobe 统计触发 `filemap_fault` 的进程。
+- [内核缺页处理](examples/kprobe/file_fault.bs)：通过 kprobe 统计触发 `filemap_fault` 的进程；
+- [计数循环](examples/tracepoint/loop.bs)：用 `for` 循环把同一条事件按序号打印多次。
 
 更多示例见 [`examples/tracepoint/`](examples/tracepoint/) 和 [`examples/kprobe/`](examples/kprobe/)，分类说明见[工具指南](docs/tools-zh.md)。
 
