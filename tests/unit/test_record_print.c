@@ -118,17 +118,70 @@ void test_print_percent_literal(test_suite_t *suite) {
   free(out);
 }
 
-void test_print_width_is_ignored(test_suite_t *suite) {
+void test_print_width_applies(test_suite_t *suite) {
   char data[8];
   sema_record_field fields[] = {{.offset = 0, .size = 8, .conversion = 'd'}};
   sema_record record = make_record(fields, 1, 8);
   char *out;
 
-  /* The kernel layout is fixed, so width only affects the literal text. */
+  /* Column alignment is the whole point of `%-18d` in an out() format. */
   put_u64(data, 0, 5);
-  out = render(&record, "%-18d", data);
+  out = render(&record, "%-18d|", data);
 
-  ASSERT_STR_EQ("5", out);
+  ASSERT_STR_EQ("5                 |", out);
+  free(out);
+}
+
+void test_print_precision_applies(test_suite_t *suite) {
+  char data[16];
+  sema_record_field fields[] = {{.offset = 0, .size = 16, .conversion = 's'}};
+  sema_record record = make_record(fields, 1, 16);
+  char *out;
+
+  put_str(data, 0, 16, "abcdefgh");
+  out = render(&record, "%.3s", data);
+
+  ASSERT_STR_EQ("abc", out);
+  free(out);
+}
+
+void test_print_zero_padded_hex(test_suite_t *suite) {
+  char data[8];
+  sema_record_field fields[] = {{.offset = 0, .size = 8, .conversion = 'X'}};
+  sema_record record = make_record(fields, 1, 8);
+  char *out;
+
+  put_u64(data, 0, 0x2a);
+  out = render(&record, "%#08X", data);
+
+  ASSERT_STR_EQ("0X00002A", out);
+  free(out);
+}
+
+void test_print_octal(test_suite_t *suite) {
+  char data[8];
+  sema_record_field fields[] = {{.offset = 0, .size = 8, .conversion = 'o'}};
+  sema_record record = make_record(fields, 1, 8);
+  char *out;
+
+  put_u64(data, 0, 8);
+  out = render(&record, "%o", data);
+
+  ASSERT_STR_EQ("10", out);
+  free(out);
+}
+
+void test_print_string_is_bounded(test_suite_t *suite) {
+  char data[8];
+  sema_record_field fields[] = {{.offset = 0, .size = 8, .conversion = 's'}};
+  sema_record record = make_record(fields, 1, 8);
+  char *out;
+
+  /* Not NUL terminated inside its slot: the size must still cap the read. */
+  memset(data, 'x', sizeof(data));
+  out = render(&record, "%s", data);
+
+  ASSERT_STR_EQ("xxxxxxxx", out);
   free(out);
 }
 
@@ -152,7 +205,11 @@ TEST_SUITE(record_print_tests) {
   TEST_CASE(print_mixed);
   TEST_CASE(print_hex);
   TEST_CASE(print_percent_literal);
-  TEST_CASE(print_width_is_ignored);
+  TEST_CASE(print_width_applies);
+  TEST_CASE(print_precision_applies);
+  TEST_CASE(print_zero_padded_hex);
+  TEST_CASE(print_octal);
+  TEST_CASE(print_string_is_bounded);
   TEST_CASE(print_char);
 }
 

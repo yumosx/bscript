@@ -3,7 +3,7 @@
 #include <linux/bpf.h>
 #include <stdlib.h>
 
-#include "kernel.h"
+#include "bpf_sys.h"
 #include "log.h"
 #include "memory.h"
 
@@ -40,6 +40,10 @@ int backend_create_maps(backend *b, sema_ctx *ctx) {
     if (decl->kind == SEMA_MAP_ARRAY)
       key_size = 4;
 
+    /* A histogram keys on its bucket index, not on the declared key. */
+    if (decl->aggregation == SEMA_AGG_HIST)
+      key_size = 8;
+
     map->fd =
         bpf_map_create(kernel_type(decl->kind), key_size, value_size, 1024);
     if (map->fd < 0) {
@@ -49,6 +53,8 @@ int backend_create_maps(backend *b, sema_ctx *ctx) {
     }
 
     map->decl = decl;
+    map->key_size = key_size;
+    map->value_size = value_size;
     b->maps[i] = map;
   }
 

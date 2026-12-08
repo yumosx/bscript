@@ -206,7 +206,9 @@ static size_t scan_conversion(const char *spec, fmt_kind *kind,
     return i + 1;
   }
 
-  if (spec[i] == '-')
+  /* Flags; `0` is consumed as one, so a padded width still parses. */
+  while (spec[i] == '-' || spec[i] == '+' || spec[i] == ' ' || spec[i] == '#' ||
+         spec[i] == '0')
     i++;
 
   while (isdigit((unsigned char)spec[i]))
@@ -475,9 +477,31 @@ static sema_type record_borrowed(analyzer *a, const node_t *node,
   return *type;
 }
 
+/* Checks the subscript shape and types it; shared by reads and aggregations. */
+static bool check_map_key(analyzer *a, const node_t *ref, sema_map *map) {
+  const node_t *key;
+  sema_type key_type;
+
+  if (!ref->map.args || ref->map.args->next) {
+    error(a, ref->pos, "map '%s' takes exactly one key", ref->name);
+    return false;
+  }
+
+  key = ref->map.args;
+  analyze_expr(a, key);
+
+  key_type = sema_type_of(a->ctx, key);
+  if (key_type.kind != SEMA_TYPE_ERROR && key_type.kind != map->key.kind) {
+    error(a, key->pos, "map '%s' key must be %s, got %s", ref->name,
+          sema_type_name(&map->key), sema_type_name(&key_type));
+    return false;
+  }
+
+  return true;
+}
+
 static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
   sema_map *map = sema_find_map(a->ctx, ref->name);
-  const node_t *key;
 
   if (!map) {
     error(a, ref->pos,
@@ -493,21 +517,16 @@ static sema_type analyze_map_ref(analyzer *a, const node_t *ref) {
 
   map->used = true;
 
-  if (!ref->map.args || ref->map.args->next) {
-    error(a, ref->pos, "map '%s' takes exactly one key", ref->name);
+  if (map->aggregation == SEMA_AGG_HIST) {
+    error(a, ref->pos,
+          "map '%s' is a histogram; it is printed on exit and cannot be read "
+          "as a value",
+          ref->name);
     return record(a, ref, sema_type_error);
   }
 
-  key = ref->map.args;
-  analyze_expr(a, key);
-
-  {
-    sema_type key_type = sema_type_of(a->ctx, key);
-    if (key_type.kind != SEMA_TYPE_ERROR && key_type.kind != map->key.kind) {
-      error(a, key->pos, "map '%s' key must be %s, got %s", ref->name,
-            sema_type_name(&map->key), sema_type_name(&key_type));
-    }
-  }
+  if (!check_map_key(a, ref, map))
+    return record(a, ref, sema_type_error);
 
   return record_borrowed(a, ref, &map->value);
 }
@@ -626,6 +645,7 @@ static bool is_comparison(int opcode) {
 static sema_type analyze_method(analyzer *a, const node_t *expr) {
   const node_t *map_node = expr->expr.left;
   const node_t *method = expr->expr.right;
+  sema_map_aggregation aggregation;
   sema_map *map;
 
   if (map_node->type != NODE_MAP || method->type != NODE_CALL) {
@@ -650,6 +670,16 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
     return record(a, expr, sema_type_error);
   }
 
+  aggregation =
+      strcmp(method->name, "hist") == 0 ? SEMA_AGG_HIST : SEMA_AGG_COUNT;
+
+  if (map->aggregation != SEMA_AGG_NONE && map->aggregation != aggregation) {
+    error(a, method->pos,
+          "map '%s' already uses %s(); one map cannot mix aggregations",
+          map->name, map->aggregation == SEMA_AGG_HIST ? "hist" : "count");
+    return record(a, expr, sema_type_error);
+  }
+
   if (map->value.kind != SEMA_TYPE_INT) {
     error(a, expr->pos,
           "map '%s' has %s values; '%s()' needs int values, use an explicit "
@@ -658,13 +688,15 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
     return record(a, expr, sema_type_error);
   }
 
-  if (strcmp(method->name, "hist") == 0 && map->key.kind != SEMA_TYPE_INT) {
+  if (aggregation == SEMA_AGG_HIST && map->key.kind != SEMA_TYPE_INT) {
     error(a, expr->pos, "hist() needs an int key, map '%s' uses %s", map->name,
           sema_type_name(&map->key));
     return record(a, expr, sema_type_error);
   }
 
-  analyze_map_ref(a, map_node);
+  map->used = true;
+  check_map_key(a, map_node, map);
+  map->aggregation = aggregation;
   return record(a, expr, sema_type_void);
 }
 
@@ -776,11 +808,18 @@ static void analyze_declaration(analyzer *a, const node_t *decl) {
   sema_symbol *symbol;
 
   if (target->type == NODE_MAP) {
-    sema_map *map;
+    sema_map *map = sema_find_map(a->ctx, target->name);
     sema_type key_type;
 
+    /* Checked before the read so the message names the real problem. */
+    if (map && map->aggregation != SEMA_AGG_NONE) {
+      error(a, target->pos,
+            "map '%s' is filled by an aggregation and cannot be assigned",
+            map->name);
+      return;
+    }
+
     analyze_map_ref(a, target);
-    map = sema_find_map(a->ctx, target->name);
     if (!map)
       return;
 
@@ -828,10 +867,17 @@ static void analyze_assignment(analyzer *a, const node_t *assign) {
   sema_type value = analyze_expr(a, assign->assign.expr);
 
   if (target->type == NODE_MAP) {
-    sema_map *map;
+    sema_map *map = sema_find_map(a->ctx, target->name);
+
+    /* Checked before the read so the message names the real problem. */
+    if (map && map->aggregation != SEMA_AGG_NONE) {
+      error(a, target->pos,
+            "map '%s' is filled by an aggregation and cannot be assigned",
+            map->name);
+      return;
+    }
 
     analyze_map_ref(a, target);
-    map = sema_find_map(a->ctx, target->name);
     if (!map)
       return;
 

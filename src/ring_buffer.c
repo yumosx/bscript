@@ -2,9 +2,11 @@
 
 #include <bpf/libbpf.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "kernel.h"
+#include "bpf_sys.h"
 #include "log.h"
 #include "memory.h"
 #include "record_print.h"
@@ -17,7 +19,6 @@
 
 static int ring_sample(void *ctx, void *data, size_t size) {
   ring_output *out = ctx;
-  ring_handler *handler;
 
   /* The first field of the record identifies the out() call by index. */
   if (size < sizeof(uint64_t))
@@ -26,15 +27,13 @@ static int ring_sample(void *ctx, void *data, size_t size) {
   {
     uint64_t id = *(uint64_t *)data;
     const char *body = (const char *)data + sizeof(uint64_t);
-    size_t index = 0;
+    size_t body_size = size - sizeof(uint64_t);
 
-    for (handler = out->handlers; handler; handler = handler->next) {
-      if (index == id) {
-        record_print(stdout, handler->record, handler->format, body,
-                     size - sizeof(uint64_t));
-        return 0;
-      }
-      index++;
+    if (id < out->handler_count) {
+      const ring_handler *handler = &out->handlers[id];
+
+      if (handler->record)
+        record_print(stdout, handler->record, handler->format, body, body_size);
     }
   }
 
@@ -53,20 +52,18 @@ int ring_output_init(ring_output *out, size_t size) {
 
 void ring_output_register(ring_output *out, const sema_record *record,
                           const char *format) {
-  ring_handler *handler = xcalloc(1, sizeof(*handler));
+  size_t wanted = record->id + 1;
 
-  handler->record = record;
-  handler->format = format;
-
-  /* Append so the index matches the registration order. */
-  if (!out->handlers) {
-    out->handlers = handler;
-  } else {
-    ring_handler *tail = out->handlers;
-    while (tail->next)
-      tail = tail->next;
-    tail->next = handler;
+  if (wanted > out->handler_count) {
+    out->handlers =
+        xreallocarray(out->handlers, wanted, sizeof(*out->handlers));
+    memset(out->handlers + out->handler_count, 0,
+           (wanted - out->handler_count) * sizeof(*out->handlers));
+    out->handler_count = wanted;
   }
+
+  out->handlers[record->id].record = record;
+  out->handlers[record->id].format = format;
 }
 
 int ring_output_loop(ring_output *out, int *sig) {
@@ -87,15 +84,16 @@ int ring_output_loop(ring_output *out, int *sig) {
 }
 
 void ring_output_destroy(ring_output *out) {
-  ring_handler *handler = out->handlers, *next;
+  size_t i;
 
-  while (handler) {
-    next = handler->next;
-    free((char *)handler->format);
-    free(handler);
-    handler = next;
-  }
+  for (i = 0; i < out->handler_count; i++)
+    free((char *)out->handlers[i].format);
+  free(out->handlers);
+  out->handlers = NULL;
+  out->handler_count = 0;
 
-  if (out->rb)
+  if (out->rb) {
     ring_buffer__free(out->rb);
+    out->rb = NULL;
+  }
 }

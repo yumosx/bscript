@@ -9,6 +9,7 @@
 #include "kernel.h"
 #include "kernel_types.h"
 #include "log.h"
+#include "map_print.h"
 #include "memory.h"
 #include "ring_buffer.h"
 #include "text.h"
@@ -21,32 +22,21 @@ static void term(int sig) {
   term_sig = sig;
 }
 
-/* Registers every out() call with the ring buffer reader. */
-static void register_ring_outputs(sema_ctx *ctx, const node_t *program,
-                                  ring_output *ring) {
-  const node_t *item;
+/*
+ * Registers every out() call with the ring buffer reader. The semantic context
+ * already holds one record per call in id order, including the calls nested in
+ * if() and unroll(), so walking it keeps the reader index equal to the id the
+ * kernel writes into each record.
+ */
+static void register_ring_outputs(sema_ctx *ctx, ring_output *ring) {
+  size_t i;
 
-  LIST_FOR_EACH(item, program) {
-    const node_t *stmt;
+  for (i = 0; i < ctx->record_count; i++) {
+    const sema_record *record = &ctx->records[i];
+    /* The script stores \n as two characters; decode it for output. */
+    char *format = string_unescape(record->call->call.args->name);
 
-    if (item->type == NODE_MAP_DECL)
-      continue;
-
-    LIST_FOR_EACH(stmt, item->probe.stmts) {
-      const sema_record *record;
-
-      if (stmt->type != NODE_CALL)
-        continue;
-      if (strcmp(stmt->name, "out") != 0 && strcmp(stmt->name, "printf") != 0)
-        continue;
-
-      record = sema_find_record(ctx, stmt);
-      if (record) {
-        /* The script stores \n as two characters; decode it for output. */
-        char *format = string_unescape(stmt->call.args->name);
-        ring_output_register(ring, record, format);
-      }
-    }
+    ring_output_register(ring, record, format);
   }
 }
 
@@ -80,7 +70,8 @@ static int run(const char *filename, node_t *node) {
   backend_init(&b, ctx, -1);
   b.ring_fd = ring.mapfd;
 
-  register_ring_outputs(ctx, node, &ring);
+  if (load_programs)
+    register_ring_outputs(ctx, &ring);
 
   if (load_programs && backend_create_maps(&b, ctx) != 0) {
     backend_destroy(&b);
@@ -135,10 +126,15 @@ static int run(const char *filename, node_t *node) {
     signal(SIGINT, term);
 
     ring_output_loop(&ring, &term_sig);
-    ring_output_destroy(&ring);
   } else if (!dump_ir) {
     log_info("%s: compiled %zu probe(s); use --load to run\n", filename,
              probe_index);
+  }
+
+  /* Like bpftrace, the maps are printed when tracing stops. */
+  if (load_programs) {
+    map_print_all(stdout, b.maps, b.map_count);
+    ring_output_destroy(&ring);
   }
 
   backend_destroy(&b);

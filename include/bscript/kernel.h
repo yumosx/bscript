@@ -68,12 +68,19 @@ static inline struct btf_var *btf_var(const struct btf_type *t) {
   return (struct btf_var *)(t + 1);
 }
 
+static inline struct btf_enum64 *btf_enum64(const struct btf_type *t) {
+  return (struct btf_enum64 *)(t + 1);
+}
+
+static inline struct btf_decl_tag *btf_decl_tag(const struct btf_type *t) {
+  return (struct btf_decl_tag *)(t + 1);
+}
+
+/* The verifier log of the most recent program load; see bpf_sys.h. */
+extern char bpf_log_buf[];
+
 extern long perf_event_open(struct perf_event_attr *hw_event, pid_t pid,
                             int cpu, int group_fd, unsigned long flags);
-extern int bpf_prog_load(enum bpf_prog_type type, const struct bpf_insn *insns,
-                         int insn_cnt);
-extern int bpf_map_create(enum bpf_map_type type, int key_sz, int val_sz,
-                          int entries);
 extern int bpf_get_probe_id(char *name);
 extern int bpf_get_kprobe_id(char *name);
 extern int bpf_probe_attach(ebpf_t *e, int id);

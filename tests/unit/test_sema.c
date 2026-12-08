@@ -336,6 +336,52 @@ void test_map_count_needs_int_value(test_suite_t *suite) {
   release(r);
 }
 
+void test_map_hist_marks_the_map(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(1, r.ctx->map_count);
+  ASSERT_EQ(SEMA_AGG_HIST, r.ctx->maps[0]->aggregation);
+  release(r);
+}
+
+void test_map_hist_needs_int_key(test_suite_t *suite) {
+  result r = analyze("map m: int[str];\n"
+                     "probe p:e { m[comm()].hist(); }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "hist() needs an int key") != NULL);
+  release(r);
+}
+
+void test_map_hist_cannot_be_read(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); a := m[pid()]; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "is a histogram") != NULL);
+  release(r);
+}
+
+void test_map_hist_cannot_be_assigned(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); m[pid()] := 1; }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "cannot be assigned") != NULL);
+  release(r);
+}
+
+void test_map_aggregations_do_not_mix(test_suite_t *suite) {
+  result r = analyze("map m: int[int];\n"
+                     "probe p:e { m[pid()].hist(); m[pid()].count(); }");
+
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "cannot mix aggregations") != NULL);
+  release(r);
+}
+
 void test_map_unknown_method(test_suite_t *suite) {
   result r = analyze("map m: int[str];\n"
                      "probe p:e { m[comm()].nope(); }");
@@ -658,6 +704,11 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(map_value_type);
   TEST_CASE(map_shared_between_probes);
   TEST_CASE(map_count_method);
+  TEST_CASE(map_hist_marks_the_map);
+  TEST_CASE(map_hist_needs_int_key);
+  TEST_CASE(map_hist_cannot_be_read);
+  TEST_CASE(map_hist_cannot_be_assigned);
+  TEST_CASE(map_aggregations_do_not_mix);
   TEST_CASE(map_count_needs_int_value);
   TEST_CASE(map_unknown_method);
   TEST_CASE(map_duplicate_declaration);

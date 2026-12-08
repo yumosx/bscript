@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <linux/bpf.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -344,6 +345,100 @@ static ir_value *lower_access(lower *l, const node_t *node) {
   return dst;
 }
 
+/* ---- histogram buckets ------------------------------------------------- */
+
+/*
+ * A `hist()` map stores one count per log2 bucket of its key, the same layout
+ * bpftrace uses, so the number of map entries stays bounded no matter how
+ * spread the values are. The bucket of `x` is:
+ *
+ *   0                     for x < 0
+ *   1 + floor(log2(x))    for x >= 0   (x == 0 lands in bucket 1)
+ *
+ * so bucket 0 is "< 0" and bucket i >= 1 covers [2^(i-1), 2^i).
+ *
+ * Everything below is branch free: each step shifts by 0 or by its width, so
+ * the shift amount is a value the verifier can bound. `1 << 32` does not fit
+ * in an instruction immediate, so the first step tests the high half instead.
+ */
+static ir_value *emit_alu(lower *l, ir_value *lhs, ir_value *rhs, int op,
+                          source_pos_t pos) {
+  ir_value *dst = ir_new_value(l->prog, sema_type_int, NULL);
+  ir_insn *insn = ir_emit(l->prog, IR_ALU, pos);
+
+  insn->dst = dst;
+  insn->lhs = lhs;
+  insn->rhs = rhs;
+  insn->imm = op;
+  ir_use(l->prog, lhs);
+  ir_use(l->prog, rhs);
+  ir_define(l->prog, dst);
+  return dst;
+}
+
+static ir_value *emit_cmp(lower *l, ir_value *lhs, ir_value *rhs, int op,
+                          source_pos_t pos) {
+  ir_value *dst = ir_new_value(l->prog, sema_type_int, NULL);
+  ir_insn *insn = ir_emit(l->prog, IR_CMP, pos);
+
+  insn->dst = dst;
+  insn->lhs = lhs;
+  insn->rhs = rhs;
+  insn->imm = op;
+  ir_use(l->prog, lhs);
+  ir_use(l->prog, rhs);
+  ir_define(l->prog, dst);
+  return dst;
+}
+
+static ir_value *lower_histogram_bucket(lower *l, ir_value *value,
+                                        source_pos_t pos) {
+  /* shift, log2(shift): the two values each step needs. */
+  static const struct {
+    int shift;
+    int log2_shift;
+  } steps[] = {{16, 4}, {8, 3}, {4, 2}, {2, 1}, {1, 0}};
+  ir_value *zero = ir_new_imm(l->prog, 0);
+  ir_value *one = ir_new_imm(l->prog, 1);
+  ir_value *bucket = one;
+  ir_value *mask;
+  ir_value *x;
+  size_t i;
+
+  /*
+   * A negative key has no magnitude to bucket, so it masks to zero and the
+   * result is masked back to bucket 0 at the end.
+   */
+  mask = emit_alu(l, one, emit_cmp(l, value, zero, BPF_JSLT, pos), BPF_SUB,
+                  pos);                         /* 1 unless x < 0 */
+  mask = emit_alu(l, zero, mask, BPF_SUB, pos); /* 0 or -1 */
+  x = emit_alu(l, value, mask, BPF_AND, pos);
+
+  /* Step 32: `x >= 2^32` does not fit an immediate, so test the high half. */
+  {
+    ir_value *high = emit_alu(l, x, ir_new_imm(l->prog, 32), BPF_RSH, pos);
+    ir_value *amount = emit_alu(l, emit_cmp(l, high, zero, BPF_JNE, pos),
+                                ir_new_imm(l->prog, 5), BPF_LSH, pos);
+
+    x = emit_alu(l, x, amount, BPF_RSH, pos);
+    bucket = emit_alu(l, bucket, amount, BPF_ADD, pos);
+  }
+
+  for (i = 0; i < ARRAY_SIZE(steps); i++) {
+    /* `amount` is 0 or the shift itself, so the shift stays bounded. */
+    ir_value *big =
+        emit_cmp(l, x, ir_new_imm(l->prog, 1 << steps[i].shift), BPF_JGE, pos);
+    ir_value *amount = emit_alu(
+        l, big, ir_new_imm(l->prog, steps[i].log2_shift), BPF_LSH, pos);
+
+    x = emit_alu(l, x, amount, BPF_RSH, pos);
+    bucket = emit_alu(l, bucket, amount, BPF_ADD, pos);
+  }
+
+  /* Negative keys collapse back to bucket 0. */
+  return emit_alu(l, bucket, mask, BPF_AND, pos);
+}
+
 /* A map read yields 0 for a missing key; dst is the value's frame slot. */
 static ir_value *lower_map_read(lower *l, const node_t *node, ir_value *key) {
   sema_map *decl = sema_find_map(l->ctx, node->name);
@@ -571,8 +666,9 @@ static void lower_stmt(lower *l, const node_t *stmt) {
   case NODE_EXPR:
     if (stmt->expr.opcode == OP_METHOD) {
       /*
-       * count(): the key is evaluated once and shared by the lookup and the
-       * update, otherwise comm() would be read twice into different slots.
+       * An aggregation evaluates its key once and shares it between the
+       * lookup and the update, otherwise comm() would be read twice into
+       * different slots.
        */
       const node_t *map_node = stmt->expr.left;
       sema_map *decl = sema_find_map(l->ctx, map_node->name);
@@ -584,8 +680,16 @@ static void lower_stmt(lower *l, const node_t *stmt) {
       if (!decl)
         break; /* sema already reported the unknown map */
 
-      key = lower_addressable(l, lower_expr(l, map_node->map.args), decl->key,
-                              stmt->pos);
+      if (decl->aggregation == SEMA_AGG_HIST) {
+        /* A histogram keys on the log2 bucket of the value, not the value. */
+        ir_value *bucket = lower_histogram_bucket(
+            l, lower_expr(l, map_node->map.args), stmt->pos);
+
+        key = lower_addressable(l, bucket, sema_type_int, stmt->pos);
+      } else {
+        key = lower_addressable(l, lower_expr(l, map_node->map.args), decl->key,
+                                stmt->pos);
+      }
       current = lower_map_read(l, map_node, key);
       one = ir_new_imm(l->prog, 1);
       next = ir_new_value(l->prog, decl->value, stmt);

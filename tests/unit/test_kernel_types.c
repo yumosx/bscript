@@ -22,7 +22,8 @@ static const char *open_format =
     "\tfield:int __syscall_nr;\toffset:8;\tsize:4;\tsigned:1;\n"
     "\tfield:const char * filename;\toffset:16;\tsize:8;\tsigned:1;\n"
     "\tfield:int flags;\toffset:24;\tsize:4;\tsigned:1;\n"
-    "\tfield:umode_t mode;\toffset:28;\tsize:2;\tsigned:0;\n";
+    "\tfield:umode_t mode;\toffset:28;\tsize:2;\tsigned:0;\n"
+    "\tfield:char comm[16];\toffset:32;\tsize:16;\tsigned:1;\n";
 
 static const char *mmap_format =
     "\tfield:unsigned long len;\toffset:24;\tsize:8;\tsigned:0;\n"
@@ -45,8 +46,22 @@ void test_format_string_pointer(test_suite_t *suite) {
   ASSERT_EQ(0, kernel_types_parse_format(open_format, "filename", &field));
   ASSERT_EQ(KERNEL_FIELD_STR, field.kind);
   ASSERT_EQ(16, field.offset);
-  ASSERT_EQ(8, field.size);
+  /*
+   * The pointer width is not the readable extent: a `const char *` field is
+   * read into a string buffer, so `size` is that buffer.
+   */
+  ASSERT_EQ(KERNEL_STRING_MAX, field.size);
   ASSERT_EQ(KERNEL_STRING_POINTER, field.string_storage);
+  free(field.c_type);
+}
+
+void test_format_string_array_keeps_length(test_suite_t *suite) {
+  kernel_field field = {0};
+
+  ASSERT_EQ(0, kernel_types_parse_format(open_format, "comm", &field));
+  ASSERT_EQ(KERNEL_FIELD_STR, field.kind);
+  ASSERT_EQ(16, field.size); /* char comm[16] */
+  ASSERT_EQ(KERNEL_STRING_INLINE, field.string_storage);
   free(field.c_type);
 }
 
@@ -281,6 +296,7 @@ void test_struct_field_on_scalar(test_suite_t *suite) {
 TEST_SUITE(kernel_types_tests) {
   TEST_CASE(format_int_field);
   TEST_CASE(format_string_pointer);
+  TEST_CASE(format_string_array_keeps_length);
   TEST_CASE(format_unsigned_long);
   TEST_CASE(format_missing_field);
   TEST_CASE(format_common_fields);

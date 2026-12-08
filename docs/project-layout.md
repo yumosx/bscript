@@ -25,7 +25,11 @@
 | `sema` | 语义分析：独立类型表、作用域、map 声明与诊断，AST 只读 |
 | `kernel_types` | 可注入的内核类型信息：tracefs format 与 BTF 字段解析 |
 | `insn`、`op`、`bpf_program` | eBPF 指令宏、DSL 运算符与 eBPF 程序缓冲 |
-| `kernel`、`ring_buffer` | 内核交互、ring buffer 与用户态输出 |
+| `arch` | `pt_regs` 寄存器表：kprobe 的 `argN` 到栈内偏移的映射 |
+| `bpf_sys` | `bpf()` 系统调用封装：program load、map 创建与遍历 |
+| `kernel` | 程序加载后的 attach、tracefs id 与 BTF 解析 |
+| `ring_buffer`、`record_print` | ring buffer 读取与 `out()` 记录解码 |
+| `map_print` | 退出时打印 map：普通聚合排序输出，`hist()` 渲染直方图 |
 | `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |
 | `log` | 日志和错误处理 |
 | `main` | 命令行入口和程序生命周期 |

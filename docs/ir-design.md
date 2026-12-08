@@ -157,6 +157,7 @@ typedef struct ir_program {
 | 整数字面量 | `IR_LOAD_IMM`，位置为 `IR_LOC_IMM` |
 | 字符串字面量 | 写入栈槽的常量拷贝，位置为 `IR_LOC_STACK` |
 | `m[k]` 的 key/value | `needs_address`：无论常量还是临时值都强制分配栈槽，先 `IR_STORE`/`IR_STORE_IMM` 落写再调用 |
+| `m[k].hist()` 的桶号 | 无分支的二分：每步按「是否 ≥ 2^s」把 0 或 s 移入，避免 6 个条件分支 |
 | `a + b` | `IR_ALU`，左值若为 IMM 则折叠 |
 | `a == b` | `IR_CMP`，结果 0/1；大小比较用有符号跳转（`JSGT/JSGE/JSLT/JSLE`），因为整数是 64 位有符号 |
 | `args->f` | `IR_LOAD_CTX`，偏移取 `sema_type.offset` |
@@ -166,6 +167,7 @@ typedef struct ir_program {
 | `m[k]` 读 | key 写自己的槽 → `IR_MAP_LOOKUP`（空指针检查后拷贝，缺失键得 0） |
 | `m[k] = v` | key 与 value 各写自己的槽 → `IR_MAP_UPDATE` |
 | `m[k].count()` | lookup → 若空则初始化 → 加一 → update |
+| `m[k].hist()` | key 先取 log2 桶号（0 表示负数），其余同 `count()`；map 的核键固定 8 字节 |
 | `out(...)` | 按 `sema_record` 逐字段写槽 → `IR_EMIT` |
 | `if` | `IR_JMP_FALSE` + 标签 |
 | `unroll` | lowering 时展开，无 IR 结构 |

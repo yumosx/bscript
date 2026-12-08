@@ -93,7 +93,8 @@ static int system_struct_field(void *priv, const char *struct_name,
       if (elem && btf_kind(elem) == BTF_KIND_INT && elem->size == 1) {
         out->kind = KERNEL_FIELD_STR;
         out->string_storage = KERNEL_STRING_INLINE;
-        out->size = array->nelems;
+        out->size = array->nelems < KERNEL_STRING_MAX ? array->nelems
+                                                      : KERNEL_STRING_MAX;
       } else {
         out->kind = KERNEL_FIELD_UNSUPPORTED;
       }
@@ -104,9 +105,15 @@ static int system_struct_field(void *priv, const char *struct_name,
           btf_unwrap(btf, btf__type_by_id(btf, member_type->type));
 
       if (target && btf_kind(target) == BTF_KIND_INT && target->size == 1) {
-        out->kind = KERNEL_FIELD_STR; /* char * */
+        /*
+         * `char *`: the field holds an address, so `size` is the buffer the
+         * bytes are read into. It must not come from the BTF type: for a
+         * pointer the shared union member holds the pointee type id, not a
+         * width.
+         */
+        out->kind = KERNEL_FIELD_STR;
         out->string_storage = KERNEL_STRING_POINTER;
-        out->size = member_type->size;
+        out->size = KERNEL_STRING_MAX;
       } else {
         out->kind = KERNEL_FIELD_UNSUPPORTED;
       }

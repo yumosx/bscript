@@ -83,7 +83,9 @@ typedef enum ir_op {
 
 typedef struct ir_map {
   const sema_map *decl;
-  int fd; /* filled by the runtime builder, -1 until then */
+  int fd;            /* filled by the runtime builder, -1 until then */
+  size_t key_size;   /* kernel key size, which a histogram overrides */
+  size_t value_size; /* kernel value size, always aligned to 8 */
 } ir_map;
 
 typedef struct ir_insn {

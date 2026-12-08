@@ -15,53 +15,13 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "bpf_sys.h"
 #include "log.h"
 #include "memory.h"
-
-#define LOG_BUF_SIZE 1 << 20
-char bpf_log_buf[LOG_BUF_SIZE];
-
-static __u64 ptr_to_u64(const void *ptr) {
-  return (__u64)(unsigned long)ptr;
-}
-
-int _bpf(enum bpf_cmd cmd, union bpf_attr *attr) {
-  int r = (int)syscall(__NR_bpf, cmd, attr, sizeof(*attr));
-  if (r < 0)
-    return -errno;
-  return r;
-}
 
 long perf_event_open(struct perf_event_attr *hw_event, pid_t pid, int cpu,
                      int group_fd, unsigned long flags) {
   return syscall(__NR_perf_event_open, hw_event, pid, cpu, group_fd, flags);
-}
-
-int bpf_prog_load(enum bpf_prog_type type, const struct bpf_insn *insns,
-                  int insn_cnt) {
-  union bpf_attr attr = {
-      .prog_type = type,
-      .insns = ptr_to_u64(insns),
-      .insn_cnt = insn_cnt,
-      .license = ptr_to_u64("GPL"),
-      .log_buf = ptr_to_u64(bpf_log_buf),
-      .log_size = LOG_BUF_SIZE,
-      .log_level = 1,
-      .kern_version = LINUX_VERSION_CODE,
-  };
-
-  return _bpf(BPF_PROG_LOAD, &attr);
-}
-
-int bpf_map_create(enum bpf_map_type type, int ksize, int size, int entries) {
-  union bpf_attr attr = {
-      .map_type = type,
-      .key_size = ksize,
-      .value_size = size,
-      .max_entries = entries,
-  };
-
-  return _bpf(BPF_MAP_CREATE, &attr);
 }
 
 static int attach_fd_keepalive(int fd);
@@ -150,10 +110,10 @@ static int bpf_raw_tracepoint_attach(ebpf_t *ctx, const char *event_name) {
   }
 
   memset(&attr, 0, sizeof(attr));
-  attr.raw_tracepoint.name = ptr_to_u64(event_name);
+  attr.raw_tracepoint.name = bpf_ptr_to_u64(event_name);
   attr.raw_tracepoint.prog_fd = bd;
 
-  fd = _bpf(BPF_RAW_TRACEPOINT_OPEN, &attr);
+  fd = bpf_syscall(BPF_RAW_TRACEPOINT_OPEN, &attr);
   if (fd < 0) {
     attach_fd_keepalive(bd); /* keep the program for diagnostics */
     return -1;
@@ -390,6 +350,7 @@ static int btf_typeARRAY_SIZE(const struct btf_type *t) {
   case BTF_KIND_TYPEDEF:
   case BTF_KIND_FUNC:
   case BTF_KIND_FLOAT:
+  case BTF_KIND_TYPE_TAG:
     return base_size;
   case BTF_KIND_INT:
     return base_size + sizeof(__u32);
@@ -406,6 +367,10 @@ static int btf_typeARRAY_SIZE(const struct btf_type *t) {
     return base_size + sizeof(struct btf_var);
   case BTF_KIND_DATASEC:
     return base_size + vlen * sizeof(struct btf_var_secinfo);
+  case BTF_KIND_ENUM64:
+    return base_size + vlen * sizeof(struct btf_enum64);
+  case BTF_KIND_DECL_TAG:
+    return base_size + sizeof(struct btf_decl_tag);
   default:
     log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));
     return -EINVAL;
@@ -430,6 +395,7 @@ static int btf_bswap_type_rest(struct btf_type *t) {
   case BTF_KIND_TYPEDEF:
   case BTF_KIND_FUNC:
   case BTF_KIND_FLOAT:
+  case BTF_KIND_TYPE_TAG:
     return 0;
   case BTF_KIND_INT:
     *(__u32 *)(t + 1) = bswap_32(*(__u32 *)(t + 1));
@@ -469,6 +435,18 @@ static int btf_bswap_type_rest(struct btf_type *t) {
       v->offset = bswap_32(v->offset);
       v->size = bswap_32(v->size);
     }
+    return 0;
+  case BTF_KIND_ENUM64:
+    for (i = 0; i < vlen; i++) {
+      struct btf_enum64 *e = btf_enum64(t) + i;
+
+      e->name_off = bswap_32(e->name_off);
+      e->val_lo32 = bswap_32(e->val_lo32);
+      e->val_hi32 = bswap_32(e->val_hi32);
+    }
+    return 0;
+  case BTF_KIND_DECL_TAG:
+    btf_decl_tag(t)->component_idx = bswap_32(btf_decl_tag(t)->component_idx);
     return 0;
   default:
     log_debug("Unsupported BTF_KIND:%u\n", btf_kind(t));

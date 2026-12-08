@@ -47,11 +47,23 @@ typedef enum sema_map_kind {
   SEMA_MAP_ARRAY,
 } sema_map_kind;
 
+/*
+ * How a map accumulates. `count()` stores one count per key; `hist()` stores
+ * one count per log2 bucket of the key, so its kernel key is the bucket index
+ * and not the declared key type. Mixing the two on one map is rejected.
+ */
+typedef enum sema_map_aggregation {
+  SEMA_AGG_NONE, /* plain map, assigned by the script */
+  SEMA_AGG_COUNT,
+  SEMA_AGG_HIST,
+} sema_map_aggregation;
+
 typedef struct sema_map {
   char *name;
   sema_map_kind kind;
   sema_type key;
   sema_type value;
+  sema_map_aggregation aggregation;
   source_pos_t pos;
   bool used;
 } sema_map;
