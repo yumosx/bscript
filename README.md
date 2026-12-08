@@ -53,10 +53,14 @@ sudo ./build/bscript examples/tracepoint/mmap.bs
 
 ### Declare probes
 
-Declare tracepoints with `probe category:event`. Use `syscall` for system calls. Other categories correspond to directories under `/sys/kernel/debug/tracing/events/`.
+Declare tracepoints with `probe category:event`. The category and the event are used exactly as written, so the pair must name a directory under `/sys/kernel/debug/tracing/events/`. System calls live in the `syscalls` directory, so write `syscalls`, not `syscall`:
+
+```shell
+ls /sys/kernel/debug/tracing/events/          # syscalls, sched, net, exceptions, ...
+```
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("%s\n", "hello, world");
 }
 
@@ -82,7 +86,7 @@ BEGIN {
     out("%s\n", "start tracing execve");
 }
 
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
@@ -96,7 +100,7 @@ probe syscall:sys_enter_execve {
 Declare variables with `:=`. Reassignment of ordinary variables is not currently supported.
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     a := 4 * 2;
     b := 4 + 2;
     c := 4 - 2;
@@ -111,7 +115,7 @@ Arithmetic operators `+`, `-`, `*`, and `/` are supported, as are the comparison
 ### Conditional statements
 
 ```c
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
 
     if (len > 0) {
@@ -136,7 +140,7 @@ probe syscall:sys_enter_mmap {
 Example:
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("pid: %d, cpu: %d, comm: %s\n", pid(), cpu(), comm());
 }
 ```
@@ -156,7 +160,7 @@ sudo cat /sys/kernel/debug/tracing/events/syscalls/sys_enter_mmap/format
 Then read its `len` and `fd` fields:
 
 ```c
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -184,21 +188,21 @@ bscript uses kernel BTF to resolve structure-field offsets. Kprobes depend on ke
 Maps can be shared by name across probes. Put keys in square brackets and use `:=` to store a value:
 
 ```c
-probe syscall:sys_enter_open {
+probe syscalls:sys_enter_open {
     enter[pid()] := args->filename;
 }
 
-probe syscall:sys_exit_open {
+probe syscalls:sys_exit_open {
     ret := args->ret;
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }
 ```
 
-Use `|> count()` to count events with the same key. The initial count is zero and increases by one for each event:
+Call a map method after the index: `map[key].count()`. The method name follows a dot, so it cannot be confused with the `->` field access of tracepoint arguments. The initial count is zero and increases by one for each event:
 
 ```c
-probe syscall:sys_enter_execve {
-    map[comm()] |> count();
+probe syscalls:sys_enter_execve {
+    map[comm()].count();
 }
 ```
 

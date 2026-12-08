@@ -53,10 +53,14 @@ sudo ./build/bscript examples/tracepoint/mmap.bs
 
 ### 声明探针
 
-tracepoint 使用 `probe 类别:事件` 声明。系统调用的类别名是 `syscall`，其他类别对应 `/sys/kernel/debug/tracing/events/` 下的目录。
+tracepoint 使用 `probe 类别:事件` 声明。类别名和事件名都按脚本原文使用，两者必须对应 `/sys/kernel/debug/tracing/events/` 下的真实目录。系统调用的目录名是 `syscalls`（复数），所以写 `syscalls`，不要写 `syscall`：
+
+```shell
+ls /sys/kernel/debug/tracing/events/          # syscalls、sched、net、exceptions 等
+```
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("%s\n", "hello, world");
 }
 
@@ -82,7 +86,7 @@ BEGIN {
     out("%s\n", "start tracing execve");
 }
 
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
@@ -96,7 +100,7 @@ probe syscall:sys_enter_execve {
 使用 `:=` 声明变量。当前版本不支持给普通变量重新赋值。
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     a := 4 * 2;
     b := 4 + 2;
     c := 4 - 2;
@@ -111,7 +115,7 @@ probe syscall:sys_enter_execve {
 ### 条件语句
 
 ```c
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
 
     if (len > 0) {
@@ -136,7 +140,7 @@ probe syscall:sys_enter_mmap {
 示例：
 
 ```c
-probe syscall:sys_enter_execve {
+probe syscalls:sys_enter_execve {
     out("pid: %d, cpu: %d, comm: %s\n", pid(), cpu(), comm());
 }
 ```
@@ -156,7 +160,7 @@ sudo cat /sys/kernel/debug/tracing/events/syscalls/sys_enter_mmap/format
 然后读取其中的 `len` 和 `fd`：
 
 ```c
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -184,21 +188,21 @@ bscript 使用内核 BTF 获取结构体字段偏移。kprobe 依赖内核函数
 map 可以按名称在多个探针之间共享。键放在方括号中，使用 `:=` 保存值：
 
 ```c
-probe syscall:sys_enter_open {
+probe syscalls:sys_enter_open {
     enter[pid()] := args->filename;
 }
 
-probe syscall:sys_exit_open {
+probe syscalls:sys_exit_open {
     ret := args->ret;
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }
 ```
 
-使用 `|> count()` 对相同键的事件计数。map 的初始计数值为 0，每次事件发生后增加 1：
+在索引之后用点号调用 map 方法：`map[键].count()`。方法名跟在 `.` 后面，不会和读取 tracepoint 参数的 `->` 混淆。map 的初始计数值为 0，每次事件发生后增加 1：
 
 ```c
-probe syscall:sys_enter_execve {
-    map[comm()] |> count();
+probe syscalls:sys_enter_execve {
+    map[comm()].count();
 }
 ```
 

@@ -56,7 +56,7 @@ BEGIN {
     out("%-18s %-16s %-14s %-12s\n", "PID", "COMM", "LEN", "FD");
 }
 
-probe syscall:sys_enter_mmap {
+probe syscalls:sys_enter_mmap {
     len := args->len;
     fd := args->fd;
 
@@ -77,8 +77,8 @@ BEGIN {
     out("%-18s %-16s\n", "PID", "COMM");
 }
 
-probe syscall:sys_enter_brk {
-    map[comm()] |> count();
+probe syscalls:sys_enter_brk {
+    map[comm()].count();
     out("%-18d %-16s\n", pid(), comm());
 }
 ```
@@ -101,7 +101,7 @@ BEGIN {
 }
 
 probe exceptions:page_fault_user {
-    map[comm()] |> count();
+    map[comm()].count();
     out("%-18d %-16s\n", pid(), comm());
 }
 ```
@@ -134,7 +134,7 @@ BEGIN {
     out("%-18s %-16s %s\n", "PID", "COMM", "FILE");
 }
 
-probe syscall:sys_enter_open {
+probe syscalls:sys_enter_open {
     filename := args->filename;
     out("%-18d %-16s %s\n", pid(), comm(), filename);
 }
@@ -149,7 +149,7 @@ probe syscall:sys_enter_open {
 `sync(2)` 将修改过的文件系统数据写回磁盘。下面的脚本记录调用该接口的进程：
 
 ```c
-probe syscall:sys_enter_sync {
+probe syscalls:sys_enter_sync {
     out("pid: %d, comm: %s\n", pid(), comm());
 }
 ```
@@ -163,7 +163,7 @@ BEGIN {
     out("%-18s %-16s %-8s\n", "PID", "COMM", "FD");
 }
 
-probe syscall:sys_enter_read {
+probe syscalls:sys_enter_read {
     fd := args->fd;
     out("%-18d %-16s %-8d\n", pid(), comm(), fd);
 }
@@ -186,7 +186,7 @@ BEGIN {
 }
 
 probe net:net_dev_start_xmit {
-    map[comm()] |> count();
+    map[comm()].count();
 }
 ```
 
@@ -202,7 +202,7 @@ BEGIN {
 }
 
 probe skb:consume_skb {
-    map[comm()] |> count();
+    map[comm()].count();
 }
 ```
 
@@ -210,7 +210,7 @@ probe skb:consume_skb {
 
 ```c
 probe skb:kfree_skb {
-    map[comm()] |> count();
+    map[comm()].count();
 }
 ```
 
@@ -225,7 +225,7 @@ probe skb:kfree_skb {
 下面的脚本记录调用 `renameat2(2)` 的进程和原路径，可用于观察文件重命名行为：
 
 ```c
-probe syscall:sys_enter_renameat2 {
+probe syscalls:sys_enter_renameat2 {
     oldname := args->oldname;
     out("pid: %d, comm: %s, oldname: %s\n", pid(), comm(), oldname);
 }

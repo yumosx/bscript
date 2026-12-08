@@ -13,7 +13,7 @@
 | `tests/include/` | 仅供测试使用的头文件 |
 | `examples/tracepoint/` | tracepoint 示例脚本 |
 | `examples/kprobe/` | kprobe 示例脚本 |
-| `docs/` | 使用指南与项目文档 |
+| `docs/` | 使用指南与项目文档；[parser-grammar.md](parser-grammar.md) 描述语法、语法树约定与错误模型 |
 | `build/` | 编译器、目标文件、依赖文件和测试程序 |
 | `.github/workflows/` | 持续集成配置 |
 
