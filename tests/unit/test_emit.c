@@ -481,6 +481,35 @@ void test_emit_kprobe_argument(test_suite_t *suite) {
   release(f);
 }
 
+/* BEGIN and END are ordinary probe bodies; user space runs them directly. */
+void test_emit_begin_and_end(test_suite_t *suite) {
+  fixture f = build("BEGIN { out(\"begin %d\", 1); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
+  ASSERT_TRUE(has_exit(f));
+  release(f);
+
+  f = build("END { out(\"end %s\", \"done\"); }");
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
+  ASSERT_TRUE(has_exit(f));
+  release(f);
+}
+
+/* Each probe gets its own scope, so BEGIN and END must not share one. */
+void test_emit_begin_and_end_scopes(test_suite_t *suite) {
+  fixture f = build("map c: int[int];\n"
+                    "BEGIN { c[1].count(); }\n"
+                    "END { c[2].count(); }");
+
+  ASSERT_NOT_NULL(f.prog);
+  ASSERT_EQ(2, f.ctx->scope_count); /* one per probe; maps live in global */
+  /* The fixture compiles the first probe, which is BEGIN. */
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_map_update_elem));
+  release(f);
+}
+
 /* Integers are signed, so ordering comparisons must use the signed jumps. */
 void test_emit_signed_ordering_jump(test_suite_t *suite) {
   fixture f = build("probe p:e { a := 0 - 5; if (a < 0) { out(\"neg\"); } }");
@@ -512,6 +541,8 @@ TEST_SUITE(emit_tests) {
   TEST_CASE(emit_map_lookup_zeroes_missing_key);
   TEST_CASE(emit_kprobe_argument);
   TEST_CASE(emit_signed_ordering_jump);
+  TEST_CASE(emit_begin_and_end);
+  TEST_CASE(emit_begin_and_end_scopes);
   TEST_CASE(emit_string_inline_field);
   TEST_CASE(emit_simple_arithmetic);
   TEST_CASE(emit_immediate_load);

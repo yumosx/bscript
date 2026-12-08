@@ -23,4 +23,11 @@ int bpf_map_create(enum bpf_map_type type, int key_sz, int val_sz, int entries);
 int bpf_map_lookup(int fd, void *key, void *val);
 int bpf_map_next(int fd, void *key, void *next_key);
 
+/*
+ * Runs a loaded program once through BPF_PROG_TEST_RUN. This is how BEGIN and
+ * END run: they have no kernel event to attach to, so user space executes them
+ * directly. Returns 0, or -errno from the kernel.
+ */
+int bpf_prog_test_run(int fd);
+
 #endif

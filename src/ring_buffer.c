@@ -83,6 +83,27 @@ int ring_output_loop(ring_output *out, int *sig) {
   return 0;
 }
 
+int ring_output_drain(ring_output *out, int timeout_ms) {
+  if (!out->rb) {
+    out->rb = ring_buffer__new(out->mapfd, ring_sample, out, NULL);
+    if (!out->rb) {
+      log_error("cannot create ring buffer reader\n");
+      return -1;
+    }
+  }
+
+  for (;;) {
+    int ready = ring_buffer__poll(out->rb, timeout_ms);
+
+    if (ready < 0 && errno != EINTR)
+      return ready;
+    if (ready <= 0)
+      return 0; /* nothing left in the ring */
+
+    timeout_ms = 0; /* keep taking what is already queued */
+  }
+}
+
 void ring_output_destroy(ring_output *out) {
   size_t i;
 

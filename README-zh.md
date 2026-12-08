@@ -208,6 +208,21 @@ probe syscalls:sys_enter_execve {
 
 使用 map 计数时无需在每次事件中调用 `out()`；按 `Ctrl-C` 停止脚本后，bscript 会在用户态输出 map 的键和值。
 
+`map[键].hist()` 则是直方图：内核按键值取 `1 + floor(log2(值))` 分桶，
+无论数值怎么分布 map 都只有几十项，退出时按桶画成条形图，负数落入 `< 0` 桶。
+
+```c
+probe syscalls:sys_exit_execve {
+    latency[comm()].hist();
+}
+```
+
+直方图只在退出时打印，不能当作普通值读取或赋值。
+
+`BEGIN` 与 `END` 各执行一次，都不在内核里跑：`BEGIN` 在任何 probe attach 之前，
+`END` 在跟踪停止之后、打印 map 之前。它们没有可 attach 的事件，因此不能使用
+`pid()` 等依赖当前进程的内建函数。
+
 ## 开发与测试
 
 ```shell

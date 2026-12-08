@@ -40,6 +40,12 @@ void ring_output_register(ring_output *out, const sema_record *record,
 /* Polls until *sig is set. */
 int ring_output_loop(ring_output *out, int *sig);
 
+/*
+ * Prints the records already queued and returns. Used after END has run, so its
+ * output appears before the map dump.
+ */
+int ring_output_drain(ring_output *out, int timeout_ms);
+
 void ring_output_destroy(ring_output *out);
 
 #endif

@@ -72,3 +72,19 @@ int bpf_map_lookup(int fd, void *key, void *val) {
 int bpf_map_next(int fd, void *key, void *next_key) {
   return bpf_map_op(BPF_MAP_GET_NEXT_KEY, fd, key, next_key, 0);
 }
+
+int bpf_prog_test_run(int fd) {
+  /*
+   * A raw tracepoint program reads its context, so the kernel wants one even
+   * when nothing looks at it; two zero arguments is what a bare tracepoint
+   * event looks like.
+   */
+  static unsigned long long context[2];
+  union bpf_attr attr = {
+      .test.prog_fd = fd,
+      .test.ctx_in = bpf_ptr_to_u64(context),
+      .test.ctx_size_in = sizeof(context),
+  };
+
+  return bpf_syscall(BPF_PROG_TEST_RUN, &attr);
+}

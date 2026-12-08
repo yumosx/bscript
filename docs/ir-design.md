@@ -341,18 +341,25 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 ## 七、运行时构建顺序
 
 ```
-1. 读取全部 sema_map，创建内核 map，得到 fd 表
-2. evpipe_init() 创建 perf event array
-3. 每个 probe：
+1. 创建 ring buffer map 与全部 sema_map，得到 fd 表
+2. 注册 out() 记录（按 sema_record.id 索引，含 if/unroll 内的调用）
+3. BEGIN：编译 → bpf_prog_load(RAW_TRACEPOINT) → BPF_PROG_TEST_RUN
+4. 每个 trace probe：
    a. lowering + 分配 + emission 得到指令流
-   b. 解析 traceid（tracepoint 读 id 文件，kprobe 注册 kprobe event）
-   c. bpf_prog_load()，失败时打印 verifier 日志
-   d. attach 到 perf event
-4. ring_output_loop()，用户态按 call id 与 sema_record 解码
-5. END 中引用的 map 在退出时 dump
+   b. 解析 traceid（tracepoint 读 tracefs 的 id 文件，kprobe 注册 kprobe event）
+   c. 失败时只打印诊断并跳过该 probe，不结束进程
+   d. bpf_prog_load()，失败时打印 verifier 日志；成功后 attach 到 perf event
+5. END：编译 → load，先不运行
+6. ring_output_loop()，用户态按 call id 与 sema_record 解码
+7. 运行已加载的 END，drain ring 让 END 的输出先于 map 落地
+8. dump map（`map_print`），直方图按 log2 桶渲染
 ```
 
-map 必须先于程序加载创建，因为指令里要烧入 fd。
+map 必须先于程序加载创建，因为指令里要烧入 fd；BEGIN 排在任何 attach
+之前，才能为后续 probe 预填 map。`BEGIN`/`END` 没有可 attach 的内核事件，
+由用户态用 `BPF_PROG_TEST_RUN` 执行——这也是内核唯一允许用户态直接运行
+的程序类型（raw tracepoint）。没有可 attach 的 probe 时（例如脚本只有
+`BEGIN`/`END`），跳过 6 直接执行 7。
 
 ## 八、测试策略
 

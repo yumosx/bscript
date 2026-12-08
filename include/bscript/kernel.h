@@ -81,7 +81,7 @@ extern char bpf_log_buf[];
 
 extern long perf_event_open(struct perf_event_attr *hw_event, pid_t pid,
                             int cpu, int group_fd, unsigned long flags);
-extern int bpf_get_probe_id(char *name);
+extern int bpf_get_probe_id(const char *name);
 extern int bpf_get_kprobe_id(char *name);
 extern int bpf_probe_attach(ebpf_t *e, int id);
 extern int attach_probe(ebpf_t *ctx, int id);

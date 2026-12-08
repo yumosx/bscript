@@ -208,6 +208,22 @@ probe syscalls:sys_enter_execve {
 
 You do not need to call `out()` for every counted event. When you stop the script with `Ctrl-C`, bscript prints the map keys and values in user space.
 
+`map[key].hist()` fills a histogram instead: the kernel buckets the key by
+`1 + floor(log2(value))`, so the map stays small however the values are spread,
+and the buckets are drawn as bars. Negative values land in the `< 0` bucket.
+
+```c
+probe syscalls:sys_exit_execve {
+    latency[comm()].hist();
+}
+```
+
+A histogram is printed on exit; it cannot be read or assigned as a value.
+
+`BEGIN` and `END` run once, outside the kernel: `BEGIN` before the probes are
+attached, `END` after tracing stops and before the maps are printed. They have
+no event to attach to, so they cannot use `pid()` and friends.
+
 ## Development and testing
 
 ```shell
