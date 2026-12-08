@@ -1,134 +1,189 @@
 # bscript
 
-**bscript is domain specific language based on the eBPF instruction set (insn) and system calls;**
+English | [简体中文](README-zh.md)
 
-ulike other eBPF tools, it is designed to be lightweight and easy extendable，There are three aspectes that can account for my option;
+**bscript is a domain-specific language (DSL) for dynamic tracing based on the eBPF instruction set.** It compiles and loads tracing programs without depending on LLVM or bpftrace.
 
-1. **Ligtht tool** First of all, no LLVM, indeed LLVM is an exceptional tool for building complier backends, but LLVM is counted in ten millions， the light weight is one of my goals and the rules out LLVM.
+## Features
 
-2. **Easy**: Due to its lightweight design, our DSL is easier to install and can perform effectively even in resource-constrained environments.
+- **Lightweight**: the compiler and parser are implemented from scratch, without external compiler frameworks such as Yacc or LLVM.
+- **Familiar syntax**: variables, arithmetic, conditions, and function calls resemble general-purpose programming languages.
+- **Older-kernel support**: bscript focuses on established eBPF capabilities rather than requiring the latest kernel features.
+- **Two probe types**: tracepoints and kprobes are supported. Prefer tracepoints where possible because their interfaces are more stable.
 
+> bscript is under active development. It currently provides basic tracing capabilities and is not a complete replacement for bpftrace.
 
-3. **Clear:** The third, our dsl will offer the similarly level of expressivity as general-purpose programming language, also extending the semantics in certain aspectes;
+## Quick start
 
+### Requirements
 
-## install
+- Linux;
+- A C compiler and `make`;
+- Permission to load eBPF programs, usually by running with `sudo`;
+- debugfs mounted at `/sys/kernel/debug/tracing`;
+- Kernel BTF information for kprobes that access structure fields.
 
-```c
-git clone
-cd lang
-make
-sudo ./bscript main.vy
+Check tracepoint and BTF availability:
+
+```shell
+test -r /sys/kernel/debug/tracing/events/syscalls/sys_enter_execve/format
+test -r /sys/kernel/btf/vmlinux
 ```
 
-## syntax
+The first check applies to tracepoints. The second applies to kprobes that need to parse kernel structures.
 
+### Build and run
 
-## attach target
-
-Currently, our DSL supports two types of mounting targets: one is kernel functions, and the other is tracepoints. I recommend using tracepoints whenever possible, as they are more stable.
-
-
-### tracepoint
-
-```c
-#[syscalls];  //<-----event name
-
-probe [tracepoint] {
-    ....
-}
+```shell
+git clone https://github.com/yumosx/bscript.git
+cd bscript
+make -C lang
+sudo ./lang/bscript lang/main.vnt
 ```
 
-### kprobe
+`bscript` accepts one script path as its argument. It continues tracing until you press `Ctrl-C`, then prints the maps created by the script.
 
-```c
-#kprobe;    //<-----kprobe string
+You can also run one of the included examples:
 
-probe [kprobe] {
-    ...
-}
+```shell
+sudo ./lang/bscript tools/tracepoint/mmap.vnt
 ```
 
-## Hello, world
+## Language basics
 
-The out function is similar to the printf function in C. It is typically used to send data from the runtime of our program back to user space.
+### Select an event category
+
+Start a script with `#category;`. The category corresponds to a directory under `/sys/kernel/debug/tracing/events/`.
 
 ```c
 #syscalls;
 
 probe sys_enter_execve {
-    out("%s", "Hello, World!");
+    out("%s\n", "hello, world");
 }
 ```
 
-### variable
+Use `#syscalls;` for system calls and `#kprobe;` for kprobes. All probes in one script use the same event category.
 
-The `:=` symbol is used to declare a variable in the current scope. currently, we do not support reassigning values to variables.
+### Hello, World
+
+```c
+#syscalls;
+
+BEGIN {
+    out("%s\n", "start tracing execve");
+}
+
+probe sys_enter_execve {
+    out("pid: %d, comm: %s\n", pid(), comm());
+}
+```
+
+- `probe` declares a probe for the named event or kernel function.
+- `BEGIN` is a special block that runs once when the script starts. Use it for headers or informational messages.
+- `out()` sends event data to user space and formats it. It currently supports `%d` for integers and `%s` for strings, including width and alignment such as `%-18d`.
+
+### Variables and operators
+
+Declare variables with `:=`. Reassignment of ordinary variables is not currently supported.
 
 ```c
 #syscalls;
 
 probe sys_enter_execve {
-    a := 1;
-    out("%d\n", a);
-}
-```
-
-### operator
-
-```c
-#syscalls;
-
-probe sys_enter_execve{
     a := 4 * 2;
     b := 4 + 2;
     c := 4 - 2;
     d := 4 / 2;
 
-    out("a:%d b:%d c:%d d:%d\n", a, b, c, d);
+    out("a: %d, b: %d, c: %d, d: %d\n", a, b, c, d);
 }
 ```
 
+Arithmetic operators `+`, `-`, `*`, and `/` are supported, as are the comparison operators `==`, `>`, `>=`, `<`, and `<=`.
 
-### helper function
-
-Our DSL supports several common helper functions, which are essentially the same as those found in eBPF.
+### Conditional statements
 
 ```c
 #syscalls;
 
-probe sys_enter_open {
-    out("%-18d %-16s %-6d\n", pid(), comm(), cpu());
+probe sys_enter_mmap {
+    len := args->len;
+
+    if (len > 0) {
+        out("%s requested %d bytes\n", comm(), len);
+    }
 }
 ```
 
-### bpf map
+### Built-in functions
 
-1. Map: Using the `map[comm()]` statement, we can create a map where the keys are generated by the comm() function.
+| Function | Return value |
+| --- | --- |
+| `pid()` | Current process ID |
+| `tid()` | Current thread ID |
+| `uid()` / `gid()` | Current user ID / group ID |
+| `cpu()` | Current CPU number |
+| `comm()` | Current process name |
+| `ns()` | Current kernel time in nanoseconds |
+| `secs()` | Current kernel time in seconds |
+| `bns()` | Time since boot in nanoseconds |
 
-```c
-#syscalls;
+Example:
 
-probe sys_enter_open{
-    map[comm()] := pid();
-}
-```
-
-
-2. Method Call Operator: The |> operator is a special operator that indicates method call semantics. in this case, map's value init zero
 ```c
 #syscalls;
 
 probe sys_enter_execve {
-    enter[comm()] |> count();
-}
-
-probe sys_exit_execve {
-    exit[comm()] |> count();
+    out("pid: %d, cpu: %d, comm: %s\n", pid(), cpu(), comm());
 }
 ```
 
-3. map in muti probes
+## Read probe arguments
+
+### Tracepoint arguments
+
+Read tracepoint arguments with `args->field`. The compiler reads the event's `format` file to determine field offsets and types. Integer and string arguments are currently supported.
+
+For example, inspect the fields available for `sys_enter_mmap`:
+
+```shell
+sudo cat /sys/kernel/debug/tracing/events/syscalls/sys_enter_mmap/format
+```
+
+Then read its `len` and `fd` fields:
+
+```c
+#syscalls;
+
+probe sys_enter_mmap {
+    len := args->len;
+    fd := args->fd;
+
+    out("%-18d %-16s len: %-14d fd: %-12d\n", pid(), comm(), len, fd);
+}
+```
+
+Field names must match the event's `format` file. Do not copy a field from one event to another without checking it.
+
+### Kprobe arguments and structures
+
+Select kprobes with `#kprobe;`. Access function arguments through `arg0` or `arg1`. Cast a pointer before accessing structure fields.
+
+```c
+#kprobe;
+
+probe dev_queue_xmit {
+    sk := (sk_buff*) arg0;
+    out("comm: %s, len: %d\n", comm(), sk->len);
+}
+```
+
+bscript uses kernel BTF to resolve structure-field offsets. Kprobes depend on kernel function signatures and structure layouts, which can differ between kernel versions. Prefer tracepoints when a suitable one is available.
+
+## BPF maps
+
+Maps can be shared by name across probes. Put keys in square brackets and use `:=` to store a value:
 
 ```c
 #syscalls;
@@ -142,56 +197,30 @@ probe sys_exit_open {
     out("%-18d %-16s %-6d %s\n", pid(), comm(), ret, enter[pid()]);
 }
 ```
-### BEGIN
 
-Begin is a special probe used to perform tasks before program compilation, such as outputting some prompt messages.
-
-```c
-#syscalls;
-
-BEGIN {
-    out("%-18s %-16s %-6s\n", "PID", "COMM", "FILE");
-}
-
-probe sys_enter_open {
-    out("%-18d %-16s %-6d\n", pid(), comm(), cpu());
-}
-```
-
-### probe function args
-
-In our DSL, we can get trace point parameter information using `args->filename`, and the compiler will automatically infer the corresponding parameter type. For example, `args->filename` is of type string."
-
-```c
-#syscalls;
-
-probe sys_enter_open{
-   arg := arg->filename;
-   out("%-18d %-16s %-6s\n", pid(), comm(), arg);
-}
-```
-
-### if stmts
-
-Our DSL also supports simple if statements, and it will later support corresponding boolean expressions.
+Use `|> count()` to count events with the same key. The initial count is zero and increases by one for each event:
 
 ```c
 #syscalls;
 
 probe sys_enter_execve {
-    if (cpu() >= 0) {
-        out("on cpu %d", cpu());
-    }
+    map[comm()] |> count();
 }
 ```
 
-### struct fileds
+You do not need to call `out()` for every counted event. When you stop the script with `Ctrl-C`, bscript prints the map keys and values in user space.
 
-```c
-#kprobe;
+## Examples
 
-probe dev_queue_xmit {
-	sk := (sk_buff*) arg0;
-	out("%d\n", sk->len);
-}
-```
+The repository includes scripts for several subsystems:
+
+- [Memory tracing](tools/tracepoint/mmap.vnt): record `mmap` lengths and file descriptors;
+- [File opens](tools/tracepoint/open.vnt): record opened file paths;
+- [Page faults](tools/tracepoint/fault.vnt): count user-space page faults by process;
+- [Kernel fault handling](tools/kprobe/file_fault.vnt): use a kprobe to count processes entering `filemap_fault`.
+
+See [`tools/tracepoint/`](tools/tracepoint/) and [`tools/kprobe/`](tools/kprobe/) for more examples. Chinese descriptions are available in the [tool guide](tools/doc-zh.md).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
