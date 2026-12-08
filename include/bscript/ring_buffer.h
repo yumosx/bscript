@@ -1,0 +1,40 @@
+#ifndef BSCRIPT_RING_BUFFER_H
+#define BSCRIPT_RING_BUFFER_H
+
+#include <stddef.h>
+
+#include "sema.h"
+
+/*
+ * BPF ring buffer output, the same channel bpftrace uses instead of perf
+ * buffers. The ring is a single BPF_MAP_TYPE_RINGBUF map shared by all probes;
+ * user space polls it with libbpf's ring_buffer API.
+ */
+
+struct ring_buffer;
+
+typedef struct ring_handler {
+  const sema_record *record;
+  const char *format;
+  struct ring_handler *next;
+} ring_handler;
+
+typedef struct ring_output {
+  int mapfd;
+  struct ring_buffer *rb;
+  ring_handler *handlers;
+} ring_output;
+
+/* Creates the ring map. The reader is created on first poll. */
+int ring_output_init(ring_output *out, size_t size);
+
+/* Registers one out() call. */
+void ring_output_register(ring_output *out, const sema_record *record,
+                          const char *format);
+
+/* Polls until *sig is set. */
+int ring_output_loop(ring_output *out, int *sig);
+
+void ring_output_destroy(ring_output *out);
+
+#endif

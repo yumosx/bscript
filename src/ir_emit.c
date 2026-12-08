@@ -178,6 +178,17 @@ static void emit_helper(emitter *e, const ir_insn *insn) {
 
   ebpf_emit(e->code, CALL(insn->imm));
 
+  /*
+   * get_current_pid_tgid returns (tgid << 32) | tid; pid() is the thread
+   * group id, tid() is the low half. uid/gid share the same layout.
+   */
+  if ((insn->imm == 14 || insn->imm == 15) && insn->string_storage)
+    ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
+  if ((insn->imm == 14 || insn->imm == 15) && !insn->string_storage)
+    ebpf_emit(e->code, ALU_IMM(BPF_LSH, SCRATCH, 32));
+  if ((insn->imm == 14 || insn->imm == 15) && !insn->string_storage)
+    ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
+
   if (insn->imm != 16)
     store_reg(e, insn->dst, SCRATCH);
 }
@@ -305,9 +316,27 @@ static void emit_output(emitter *e, const ir_insn *insn, int perf_fd) {
   ebpf_emit(e->code, CALL(BPF_FUNC_perf_event_output));
 }
 
-void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
+/*
+ * Ring buffer output: bpf_ringbuf_output(map, data, size, 0). The first eight
+ * bytes of the payload carry the out() call index so user space can pick the
+ * right format string.
+ */
+static void emit_ring_output(emitter *e, const ir_insn *insn, int ring_fd,
+                             size_t call_id) {
+  ebpf_emit_mapld(e->code, BPF_REG_1, ring_fd);
+  ebpf_emit(e->code, MOV(BPF_REG_2, BPF_REG_10));
+  ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_2, insn->lhs->offset));
+  ebpf_emit(e->code, MOV_IMM(BPF_REG_3, insn->size)); /* includes the header */
+  ebpf_emit(e->code, MOV_IMM(BPF_REG_4, 0));
+  (void)call_id;
+  ebpf_emit(e->code, CALL(BPF_FUNC_ringbuf_output));
+}
+
+void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
+                        int ring_fd) {
   emitter e = {.code = code, .prog = prog};
   size_t i;
+  size_t call_id = 0;
 
   ebpf_emit(code, MOV(CTX, BPF_REG_1)); /* save the probe context */
 
@@ -329,6 +358,10 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
       break;
     case IR_STORE:
       copy_stack(&e, insn->dst->offset, insn->lhs, insn->size);
+      break;
+    case IR_STORE_IMM:
+      ebpf_emit(code, MOV_IMM(SCRATCH, insn->imm));
+      ebpf_emit(code, STXDW(BPF_REG_10, insn->dst->offset, SCRATCH));
       break;
     case IR_LOAD:
       ebpf_emit(code, LDXDW(SCRATCH, insn->lhs->offset, BPF_REG_10));
@@ -362,7 +395,10 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
       emit_map_update(&e, insn);
       break;
     case IR_EMIT:
-      emit_output(&e, insn, perf_fd);
+      if (ring_fd >= 0)
+        emit_ring_output(&e, insn, ring_fd, call_id++);
+      else
+        emit_output(&e, insn, perf_fd);
       break;
     case IR_JMP:
     case IR_JMP_FALSE:
@@ -409,4 +445,8 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
 
   free(e.label_pos);
   free(e.jump_at);
+}
+
+void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd) {
+  ir_emit_program_ex(code, prog, perf_fd, -1);
 }

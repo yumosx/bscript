@@ -51,6 +51,7 @@ typedef enum ir_op {
   IR_LOAD_CTX,     /* dst = *(ctx + imm), size bytes */
   IR_LOAD_CTX_STR, /* dst = string at ctx + imm, inline or via pointer */
   IR_STORE,        /* *(r10 + dst.offset) = lhs, size bytes */
+  IR_STORE_IMM,    /* *(r10 + dst.offset) = imm (record header) */
   IR_LOAD,         /* dst = *(r10 + lhs.offset), size bytes */
   IR_LOAD_STR,     /* copy a string literal to dst's stack slot */
   IR_PROBE_READ,   /* read size bytes from kernel address lhs into dst */
@@ -133,5 +134,9 @@ void ir_dump(const ir_program *prog, FILE *stream);
 
 /* Emits the probe as eBPF instructions; perf_fd is the perf event array. */
 void ir_emit_program(ebpf_t *code, const ir_program *prog, int perf_fd);
+
+/* Variant that emits ring buffer output when ring_fd >= 0. */
+void ir_emit_program_ex(ebpf_t *code, const ir_program *prog, int perf_fd,
+                        int ring_fd);
 
 #endif

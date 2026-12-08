@@ -18,6 +18,7 @@ typedef struct backend {
   ir_map **maps; /* one per sema_map, declaration order */
   size_t map_count;
   int perf_fd; /* perf event array used by out() */
+  int ring_fd; /* ring buffer used by out(), -1 disables it */
 } backend;
 
 /* Records the semantic context and the perf map fd; creates nothing. */

@@ -11,10 +11,12 @@
 #include "log.h"
 #include "memory.h"
 #include "record_print.h"
+#include "ring_buffer.h"
 #include "text.h"
 
 static int dump_ir = 0;
 static int load_programs = 0;
+static int use_ring_buffer = 0;
 static int term_sig = 0;
 
 static void term(int sig) {
@@ -63,10 +65,40 @@ static void register_outputs(sema_ctx *ctx, const node_t *program) {
 
       out = xcalloc(1, sizeof(*out));
       out->record = record;
-      out->format = stmt->call.args->name;
+      out->format = string_unescape(stmt->call.args->name);
       out->handler.priv = out;
       out->handler.handle = output_event;
       evhandler_register(&out->handler);
+    }
+  }
+}
+
+/* Registers every out() call with the ring buffer reader instead. */
+static void register_ring_outputs(sema_ctx *ctx, const node_t *program,
+                                  ring_output *ring) {
+  const node_t *item;
+
+  LIST_FOR_EACH(item, program) {
+    const node_t *stmt;
+
+    if (item->type == NODE_MAP_DECL)
+      continue;
+
+    LIST_FOR_EACH(stmt, item->probe.stmts) {
+      const sema_record *record;
+
+      if (stmt->type != NODE_CALL)
+        continue;
+      if (strcmp(stmt->name, "out") != 0 && strcmp(stmt->name, "printf") != 0)
+        continue;
+
+      record = sema_find_record(ctx, stmt);
+      if (record) {
+        /* The script stores \n as two characters; the decoder needs a real
+         * newline in the format string. */
+        char *format = string_unescape(stmt->call.args->name);
+        ring_output_register(ring, record, format);
+      }
     }
   }
 }
@@ -97,14 +129,27 @@ static int run(const char *filename, node_t *node) {
    * into the bpf_perf_event_output call.
    */
   evpipe_t *evp = NULL;
+  ring_output ring = {.mapfd = -1};
 
-  if (load_programs) {
+  if (load_programs && !use_ring_buffer) {
     evp = xcalloc(1, sizeof(*evp));
     evpipe_init(evp, 4 << 10);
   }
 
+  if (load_programs && use_ring_buffer) {
+    if (ring_output_init(&ring, 256 * 4096) != 0) {
+      sema_ctx_destroy(ctx);
+      return EXIT_FAILURE;
+    }
+  }
+
   backend_init(&b, ctx, evp ? evp->mapfd : -1);
-  register_outputs(ctx, node);
+  b.ring_fd = use_ring_buffer ? ring.mapfd : -1;
+
+  if (use_ring_buffer)
+    register_ring_outputs(ctx, node, &ring);
+  else
+    register_outputs(ctx, node);
 
   if (load_programs && backend_create_maps(&b, ctx) != 0) {
     backend_destroy(&b);
@@ -159,8 +204,14 @@ static int run(const char *filename, node_t *node) {
   if (load_programs) {
     siginterrupt(SIGINT, 1);
     signal(SIGINT, term);
-    evpipe_loop(evp, &term_sig, -1);
+
+    if (use_ring_buffer)
+      ring_output_loop(&ring, &term_sig);
+    else
+      evpipe_loop(evp, &term_sig, -1);
+
     free(evp);
+    ring_output_destroy(&ring);
   } else if (!dump_ir) {
     log_info("%s: compiled %zu probe(s); use --load to run\n", filename,
              probe_index);
@@ -184,6 +235,8 @@ int main(int argc, char **argv) {
       dump_ir = 1;
     } else if (strcmp(argv[i], "--load") == 0) {
       load_programs = 1;
+    } else if (strcmp(argv[i], "--ringbuf") == 0) {
+      use_ring_buffer = 1;
     } else if (argv[i][0] == '-') {
       fatal("unknown option: %s\n", argv[i]);
     } else {

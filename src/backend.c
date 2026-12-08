@@ -71,7 +71,7 @@ void backend_compile_probe(backend *b, const node_t *probe, size_t probe_index,
     }
   }
 
-  ir_emit_program(code, prog, b->perf_fd);
+  ir_emit_program_ex(code, prog, b->perf_fd, b->ring_fd);
   ir_program_destroy(prog);
 }
 

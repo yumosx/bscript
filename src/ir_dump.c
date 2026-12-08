@@ -10,6 +10,7 @@ static const char *op_names[] = {
     [IR_LOAD_CTX] = "load_ctx",
     [IR_LOAD_CTX_STR] = "load_ctx_str",
     [IR_STORE] = "store",
+    [IR_STORE_IMM] = "store_imm",
     [IR_LOAD] = "load",
     [IR_LOAD_STR] = "load_str",
     [IR_PROBE_READ] = "probe_read",

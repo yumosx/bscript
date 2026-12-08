@@ -285,8 +285,9 @@ static void record_add_field(sema_ctx *ctx, sema_record *record,
 }
 
 static void ctx_add_record(sema_ctx *ctx, sema_record *record) {
-  ctx->records =
-      xreallocarray(ctx->records, ctx->record_count + 1, sizeof(*ctx->records));
+  record->id = ctx->record_count;
+  ctx->records = xreallocarray(ctx->records, ctx->record_count + 1,
+                               sizeof(*ctx->records));
   ctx->records[ctx->record_count++] = *record;
 }
 
