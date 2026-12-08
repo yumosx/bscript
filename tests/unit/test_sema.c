@@ -481,6 +481,140 @@ void test_multiple_errors_collected(test_suite_t *suite) {
   release(r);
 }
 
+/* Record layout for the backend */
+
+void test_record_layout_scalars(test_suite_t *suite) {
+  result r = analyze("probe p:e { out(\"%d %d\", pid(), cpu()); }");
+  const sema_record *rec;
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(1, r.ctx->record_count);
+
+  rec = &r.ctx->records[0];
+  ASSERT_EQ(2, rec->count);
+  ASSERT_EQ(16, rec->size);
+  ASSERT_EQ(0, rec->fields[0].offset);
+  ASSERT_EQ(8, rec->fields[0].size);
+  ASSERT_EQ('d', rec->fields[0].conversion);
+  ASSERT_EQ(8, rec->fields[1].offset);
+  ASSERT_EQ(8, rec->fields[1].size);
+  release(r);
+}
+
+void test_record_layout_string_alignment(test_suite_t *suite) {
+  result r = analyze("probe p:e { out(\"%s %d %s\", comm(), pid(), \"ab\"); }");
+  const sema_record *rec;
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  rec = &r.ctx->records[0];
+
+  ASSERT_EQ(3, rec->count);
+  /* comm() occupies 16 bytes, "ab" is 3 bytes rounded up to 8. */
+  ASSERT_EQ(16, rec->fields[0].size);
+  ASSERT_EQ(16, rec->fields[1].offset);
+  ASSERT_EQ(8, rec->fields[1].size);
+  ASSERT_EQ(24, rec->fields[2].offset);
+  ASSERT_EQ(8, rec->fields[2].size);
+  ASSERT_EQ(32, rec->size);
+  release(r);
+}
+
+void test_record_lookup_by_call(test_suite_t *suite) {
+  result r = analyze("probe p:e { out(\"%d\", pid()); out(\"%s\", comm()); }");
+  const node_t *second = first_stmt(r)->next;
+  const sema_record *rec;
+
+  ASSERT_EQ(2, r.ctx->record_count);
+
+  rec = sema_find_record(r.ctx, second);
+  ASSERT_NOT_NULL(rec);
+  ASSERT_EQ(1, rec->count);
+  ASSERT_EQ('s', rec->fields[0].conversion);
+  release(r);
+}
+
+void test_record_skipped_on_error(test_suite_t *suite) {
+  result r = analyze("probe p:e { out(\"%s\", pid()); }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_EQ(0, r.ctx->record_count);
+  release(r);
+}
+
+void test_stack_budget(test_suite_t *suite) {
+  /* 40 int locals need 320 bytes and fit. */
+  result r = analyze("probe p:e {"
+                     " a0:=1; a1:=1; a2:=1; a3:=1; a4:=1; a5:=1; a6:=1; a7:=1;"
+                     " a8:=1; a9:=1; a10:=1; a11:=1; a12:=1; a13:=1; a14:=1;"
+                     " a15:=1; a16:=1; a17:=1; a18:=1; a19:=1; a20:=1; a21:=1;"
+                     " a22:=1; a23:=1; a24:=1; a25:=1; a26:=1; a27:=1; a28:=1;"
+                     " a29:=1; a30:=1; a31:=1; a32:=1; a33:=1; a34:=1; a35:=1;"
+                     " a36:=1; a37:=1; a38:=1; a39:=1;"
+                     " out(\"%d\", a0);"
+                     "}");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+
+  /* 70 int locals need 560 bytes and exceed the 512-byte budget. */
+  r = analyze("probe p:e {"
+              " a0:=1; a1:=1; a2:=1; a3:=1; a4:=1; a5:=1; a6:=1; a7:=1; a8:=1;"
+              " a9:=1; a10:=1; a11:=1; a12:=1; a13:=1; a14:=1; a15:=1; a16:=1;"
+              " a17:=1; a18:=1; a19:=1; a20:=1; a21:=1; a22:=1; a23:=1; a24:=1;"
+              " a25:=1; a26:=1; a27:=1; a28:=1; a29:=1; a30:=1; a31:=1; a32:=1;"
+              " a33:=1; a34:=1; a35:=1; a36:=1; a37:=1; a38:=1; a39:=1; a40:=1;"
+              " a41:=1; a42:=1; a43:=1; a44:=1; a45:=1; a46:=1; a47:=1; a48:=1;"
+              " a49:=1; a50:=1; a51:=1; a52:=1; a53:=1; a54:=1; a55:=1; a56:=1;"
+              " a57:=1; a58:=1; a59:=1; a60:=1; a61:=1; a62:=1; a63:=1; a64:=1;"
+              " a65:=1; a66:=1; a67:=1; a68:=1; a69:=1;"
+              " out(\"%d\", a0);"
+              "}");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "eBPF stack") != NULL);
+  release(r);
+}
+
+void test_string_literal_limit(test_suite_t *suite) {
+  char source[1024];
+  result r;
+
+  memset(source, 0, sizeof(source));
+  strcpy(source, "probe p:e { s := \"");
+  memset(source + strlen(source), 'x', 600);
+  strcat(source, "\"; }");
+
+  r = analyze(source);
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "exceeds 512 bytes") != NULL);
+  release(r);
+}
+
+void test_map_value_size_limit(test_suite_t *suite) {
+  result r = analyze("map m: int[int] @array;\nprobe p:e { m[1] = 2; }");
+
+  /* An array map with an int key is accepted. */
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(SEMA_MAP_ARRAY, r.ctx->maps[0]->kind);
+  release(r);
+
+  r = analyze("map m: int[str] @array;\nprobe p:e { m[comm()] = 2; }");
+  ASSERT_TRUE(r.ctx->error_count >= 1);
+  ASSERT_TRUE(strstr(first_message(r), "array map needs an int key") != NULL);
+  release(r);
+}
+
+void test_record_field_references_argument(test_suite_t *suite) {
+  result r = analyze("probe p:e { n := pid(); out(\"%d\", n); }");
+  const sema_record *rec = &r.ctx->records[0];
+
+  /* The field points at the variable expression, not at the declaration. */
+  ASSERT_EQ(NODE_VAR, rec->fields[0].arg->type);
+  ASSERT_STR_EQ("n", rec->fields[0].arg->name);
+  ASSERT_EQ(SEMA_TYPE_INT, rec->fields[0].type.kind);
+  release(r);
+}
+
 void test_ast_stays_unannotated(test_suite_t *suite) {
   result r = analyze("probe p:e { a := 1; }");
   const node_t *stmt = first_stmt(r);
@@ -542,6 +676,15 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(cast_source_form);
   TEST_CASE(args_outside_tracepoint);
   TEST_CASE(args_field_reports_unsupported);
+
+  TEST_CASE(record_layout_scalars);
+  TEST_CASE(record_layout_string_alignment);
+  TEST_CASE(record_lookup_by_call);
+  TEST_CASE(record_skipped_on_error);
+  TEST_CASE(record_field_references_argument);
+  TEST_CASE(stack_budget);
+  TEST_CASE(string_literal_limit);
+  TEST_CASE(map_value_size_limit);
 
   TEST_CASE(diagnostic_position);
   TEST_CASE(multiple_errors_collected);

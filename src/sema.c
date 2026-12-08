@@ -70,6 +70,10 @@ void sema_ctx_destroy(sema_ctx *ctx) {
     type_release(&ctx->types[i].type);
   free(ctx->types);
 
+  for (i = 0; i < ctx->record_count; i++)
+    free(ctx->records[i].fields);
+  free(ctx->records);
+
   for (i = 0; i < ctx->diag_count; i++)
     free(ctx->diags[i].message);
   free(ctx->diags);
@@ -140,6 +144,17 @@ sema_map *sema_find_map(sema_ctx *ctx, const char *name) {
   for (i = 0; i < ctx->map_count; i++) {
     if (strcmp(ctx->maps[i]->name, name) == 0)
       return ctx->maps[i];
+  }
+
+  return NULL;
+}
+
+const sema_record *sema_find_record(const sema_ctx *ctx, const node_t *call) {
+  size_t i;
+
+  for (i = 0; i < ctx->record_count; i++) {
+    if (ctx->records[i].call == call)
+      return &ctx->records[i];
   }
 
   return NULL;

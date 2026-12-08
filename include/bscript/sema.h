@@ -93,6 +93,22 @@ typedef struct sema_diag {
   char *message;
 } sema_diag;
 
+/* Layout of one out()/printf() record, in argument order. */
+typedef struct sema_record_field {
+  const node_t *arg; /* the value expression */
+  sema_type type;    /* borrowed from the type table */
+  size_t offset;     /* byte offset inside the record */
+  size_t size;       /* storage size, aligned to 8 bytes */
+  char conversion;   /* 'd', 's', 'c', ... for the user-space decoder */
+} sema_record_field;
+
+typedef struct sema_record {
+  const node_t *call; /* the out()/printf() call */
+  sema_record_field *fields;
+  size_t count;
+  size_t size; /* total record size in bytes */
+} sema_record;
+
 /* Node-keyed type table: the AST is never annotated in place. */
 typedef struct sema_type_entry {
   const node_t *node;
@@ -112,6 +128,10 @@ typedef struct sema_ctx {
   sema_type_entry *types;
   size_t type_count;
   size_t type_capacity;
+
+  sema_record *records; /* one per out()/printf() call */
+  size_t record_count;
+  size_t record_capacity;
 
   sema_diag *diags;
   size_t diag_count;
@@ -137,6 +157,7 @@ void sema_diag_print(const sema_ctx *ctx, const char *filename, FILE *stream);
 sema_symbol *sema_scope_lookup(sema_scope *scope, const char *name);
 sema_symbol *sema_scope_lookup_local(sema_scope *scope, const char *name);
 sema_map *sema_find_map(sema_ctx *ctx, const char *name);
+const sema_record *sema_find_record(const sema_ctx *ctx, const node_t *call);
 sema_type sema_type_of(const sema_ctx *ctx, const node_t *node);
 const char *sema_type_name(const sema_type *type);
 void sema_type_release(sema_type *type);

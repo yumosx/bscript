@@ -19,6 +19,10 @@
 #define SEMA_STR_DEFAULT 64
 #define SEMA_COMM_SIZE 16
 #define SEMA_MAX_UNROLL 512
+#define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
+#define SEMA_STACK_BUDGET 512
+#define SEMA_MAX_MAP_VALUE 512
+#define SEMA_DEFAULT_MAP_ENTRIES 1024
 
 typedef struct analyzer {
   sema_ctx *ctx;
@@ -249,11 +253,54 @@ static size_t count_args(const node_t *args) {
   return count;
 }
 
+/* Records are packed in 8-byte slots, matching the eBPF stack alignment. */
+#define SEMA_RECORD_ALIGN 8
+
+static size_t record_storage_size(sema_type type) {
+  size_t size = type.kind == SEMA_TYPE_INT ? 8 : type.size;
+
+  if (size == 0)
+    size = 8; /* error-typed values keep the layout computable */
+
+  return (size + SEMA_RECORD_ALIGN - 1) & ~(size_t)(SEMA_RECORD_ALIGN - 1);
+}
+
+static void record_add_field(sema_ctx *ctx, sema_record *record,
+                             const node_t *arg, sema_type type,
+                             char conversion) {
+  sema_record_field *fields =
+      xrealloc(record->fields, (record->count + 1) * sizeof(*fields));
+  sema_record_field *field;
+
+  record->fields = fields;
+  field = &record->fields[record->count++];
+
+  field->arg = arg;
+  field->type = type;
+  field->conversion = conversion;
+  field->offset = record->size;
+  field->size = record_storage_size(type);
+
+  record->size += field->size;
+}
+
+static void ctx_add_record(sema_ctx *ctx, sema_record *record) {
+  ctx->records =
+      xreallocarray(ctx->records, ctx->record_count + 1, sizeof(*ctx->records));
+  ctx->records[ctx->record_count++] = *record;
+}
+
+/*
+ * Validates the format string and, when it is consistent, records the packed
+ * layout of the emitted event for the backend.
+ */
 static void check_output_call(analyzer *a, const node_t *call) {
   const node_t *format = call->call.args;
   const node_t *argument;
   const char *spec;
   size_t index = 0;
+  sema_record layout = {.call = call};
+  bool valid = true;
 
   if (!format)
     return;
@@ -283,7 +330,8 @@ static void check_output_call(analyzer *a, const node_t *call) {
     if (!length) {
       error(a, format->pos, "unsupported conversion '%.2s' in %s() format",
             spec, call->name);
-      return;
+      valid = false;
+      break;
     }
 
     if (is_literal) {
@@ -296,7 +344,8 @@ static void check_output_call(analyzer *a, const node_t *call) {
       error(a, format->pos,
             "%s() format expects more arguments: conversion %zu has no value",
             call->name, index);
-      return;
+      valid = false;
+      break;
     }
 
     type = sema_type_of(a->ctx, argument);
@@ -304,18 +353,27 @@ static void check_output_call(analyzer *a, const node_t *call) {
       error(a, argument->pos, "%s() conversion %zu ('%%%c') expects %s, got %s",
             call->name, index, spec[length - 1], fmt_name(kind),
             sema_type_name(&type));
+      valid = false;
     }
+
+    record_add_field(a->ctx, &layout, argument, type, spec[length - 1]);
 
     argument = argument->next;
     spec += length;
   }
 
-  if (argument) {
+  if (argument && valid) {
     error(a, argument->pos,
           "%s() has %zu value arguments but the format uses "
           "only %zu",
           call->name, count_args(format->next), index);
+    valid = false;
   }
+
+  if (valid)
+    ctx_add_record(a->ctx, &layout);
+  else
+    free(layout.fields);
 }
 
 /* Expressions */
@@ -685,6 +743,10 @@ static sema_type analyze_expr(analyzer *a, const node_t *node) {
   case NODE_INT:
     return record(a, node, sema_type_int);
   case NODE_STR:
+    if (strlen(node->name) + 1 > SEMA_MAX_STRING) {
+      error(a, node->pos, "string literal exceeds %d bytes", SEMA_MAX_STRING);
+      return record(a, node, sema_type_error);
+    }
     return record(a, node, sema_type_str(strlen(node->name) + 1));
   case NODE_VAR:
     return analyze_var(a, node);
@@ -903,6 +965,12 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   resolve_type_name(a, decl->map_decl.key_type, pos, &map->key);
   resolve_type_name(a, decl->map_decl.value_type, pos, &map->value);
 
+  if (map->value.size > SEMA_MAX_MAP_VALUE) {
+    error(a, pos, "map '%s' value size %zu exceeds %d bytes", decl->name,
+          map->value.size, SEMA_MAX_MAP_VALUE);
+    map->value = sema_type_error;
+  }
+
   if (map->kind == SEMA_MAP_ARRAY && map->key.kind == SEMA_TYPE_STR) {
     error(a, pos, "an array map needs an int key");
     map->key = sema_type_error;
@@ -912,6 +980,33 @@ static void analyze_map_declaration(analyzer *a, const node_t *decl) {
   sema_scope_declare(a->ctx->global, decl->name, SEMA_SYMBOL_MAP, sema_type_int,
                      pos);
   a->ctx->global->symbols[a->ctx->global->count - 1].map = map;
+}
+
+/*
+ * Conservative stack estimate for one probe. Local variables are summed as if
+ * they were all live at once, which over-counts but never under-counts. The
+ * records created inside this probe are included because out() stages fields
+ * on the eBPF stack before the perf call.
+ */
+static void check_stack_budget(analyzer *a, const node_t *probe,
+                               size_t first_record) {
+  size_t used = 0;
+  size_t i;
+
+  for (i = 0; i < a->scope->count; i++) {
+    if (a->scope->symbols[i].kind != SEMA_SYMBOL_VAR)
+      continue;
+
+    used += record_storage_size(a->scope->symbols[i].type);
+  }
+
+  for (i = first_record; i < a->ctx->record_count; i++)
+    used += a->ctx->records[i].size;
+
+  if (used > SEMA_STACK_BUDGET)
+    sema_report(a->ctx, SEMA_DIAG_ERROR, SEMA_DIAG_SCRIPT, probe->pos,
+                "probe '%s' needs about %zu bytes of eBPF stack, limit is %d",
+                probe->probe.name, used, SEMA_STACK_BUDGET);
 }
 
 /* Program */
@@ -943,9 +1038,13 @@ size_t sema_analyze(sema_ctx *ctx, node_t *program) {
 
     {
       node_t *stmt;
+      size_t first_record = ctx->record_count;
+
       LIST_FOR_EACH(stmt, item->probe.stmts) {
         analyze_statement(&a, stmt);
       }
+
+      check_stack_budget(&a, item, first_record);
     }
   }
 
