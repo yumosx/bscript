@@ -4,5 +4,6 @@
 #include "ast.h"
 #include "lexer.h"
 #include "parser.h"
+#include "sema.h"
 
 #endif

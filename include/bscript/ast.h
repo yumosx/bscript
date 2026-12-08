@@ -189,6 +189,7 @@ struct node_t {
   char *name;
   node_type type;
   node_t *parent, *next;
+  source_pos_t pos; /* first token of the construct, for diagnostics */
 
   union {
     probe_t probe;

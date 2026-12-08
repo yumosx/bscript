@@ -5,20 +5,29 @@
 #include <string.h>
 
 #include "log.h"
+#include "sema.h"
 #include "text.h"
 
 /*
- * Compiler backend placeholder.
- *
- * Semantic analysis, the IR and code generation were removed for a redesign.
- * Only the front end (lexer, parser, AST) and the eBPF instruction layer are
- * wired up today; the new pipeline gets connected here.
+ * The pipeline stops after semantic analysis: the IR and code generation are
+ * still being redesigned. Warnings are printed even on success, errors stop
+ * the compilation before any eBPF program is built.
  */
-static int run(node_t *node) {
-  (void)node;
-  log_error("code generation is unavailable: semantic analysis and IR are "
-            "under redesign\n");
-  return EXIT_FAILURE;
+static int run(const char *filename, node_t *node) {
+  sema_ctx *ctx = sema_ctx_create();
+  int status;
+
+  sema_analyze(ctx, node);
+  sema_diag_print(ctx, filename, stderr);
+
+  status = ctx->error_count ? EXIT_FAILURE : EXIT_SUCCESS;
+  if (!ctx->error_count)
+    log_error("%s: semantic analysis passed; code generation is not "
+              "implemented yet\n",
+              filename);
+
+  sema_ctx_destroy(ctx);
+  return status;
 }
 
 int main(int argc, char **argv) {
@@ -49,7 +58,7 @@ int main(int argc, char **argv) {
 
   parser_destroy(parser);
 
-  status = run(node);
+  status = run(filename, node);
   free_node_list(node);
   free(input);
   return status;
