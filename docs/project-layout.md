@@ -22,15 +22,18 @@
 | 模块 | 职责 |
 | --- | --- |
 | `lexer`、`parser`、`ast` | 词法分析、语法分析和语法树 |
+| `sema` | 语义分析：独立类型表、作用域、map 声明与诊断，AST 只读 |
 | `insn`、`op`、`bpf_program` | eBPF 指令宏、DSL 运算符与 eBPF 程序缓冲 |
 | `kernel`、`event_buffer` | 内核交互、事件缓冲与用户态输出 |
 | `memory`、`vector`、`text` | 内存、动态数组、字符串与文件基础能力 |
 | `log`、`histogram` | 日志、错误处理和直方图输出 |
 | `main` | 命令行入口和程序生命周期 |
 
-语义分析与中间表示正在重新设计，相关模块（`semantic`、`symbol_table`、
-`builtins`、`ir`、`codegen`）已删除。重新接入前，`main` 只运行前端
-（词法分析、语法分析、语法树），不生成 eBPF 程序。
+旧的语义分析与中间表示已删除（`semantic`、`symbol_table`、`builtins`、
+`ir`、`codegen`）。新的语义分析见 `sema` 模块与
+[semantic-analysis.md](semantic-analysis.md)。`main` 目前运行前端与语义
+分析并输出 `文件:行:列` 诊断；中间表示与代码生成仍未实现，不生成 eBPF
+程序。
 
 ## 命名与依赖约定
 

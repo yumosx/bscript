@@ -4,12 +4,21 @@
 语法与语法树约定见 [parser-grammar.md](parser-grammar.md)，目录职责见
 [项目结构](project-layout.md)。
 
-当前状态：语义分析尚未实现，本文是设计依据，不作为现有行为的描述。
+当前状态：第 1～3 步与第 8～10 步的大部分已实现，代码在 `src/sema.c`
+（上下文与诊断）、`src/sema_check.c`（AST 遍历检查），公共接口为
+`include/bscript/sema.h`。测试见 `tests/unit/test_sema.c`。
 
-已确定的两项决策：
+已确定并落地的两项决策：
 
 1. 语义分析产物使用独立数据结构，AST 保持只读，不写回 `node->annot`。
 2. map 必须显式全局声明，不再通过首次赋值隐式创建。
+
+尚未接入的部分：
+
+- `args->field` 的 tracefs format 类型推导，报 `SEMA_DIAG_UNSUPPORTED`。
+- kprobe 结构体字段的 BTF 类型推导，报 `SEMA_DIAG_UNSUPPORTED`。
+- `out()` 记录布局表 `records` 尚未生成，目前只做格式串类型检查。
+- 栈预算、map 尺寸上限等资源约束未实现。
 
 ## 目标与边界
 
@@ -32,27 +41,30 @@
 
 ### 产物：独立的语义上下文
 
-语义分析不修改 AST，而是输出一个 `sema_ctx`（名称待定），由后续 IR
-阶段消费：
+语义分析不修改 AST，而是输出 `sema_ctx`（`include/bscript/sema.h`），
+由后续 IR 阶段消费：
 
 ```
 sema_ctx
-├── types      : node_t* → type_info        每个表达式的类型
-├── scopes     : probe → scope              各 probe 的局部符号
-│   └── symbol : { 名字, kind, type, 声明位置, 是否已使用 }
-├── maps       : 名字 → map_desc            全局 map 描述表
-│   └── map_desc : { key_type, value_type, kind, 声明位置 }
-├── probes     : probe → probe_info         traceid、format 字段表、cast 信息
-├── records    : out() 调用 → record_layout  字段槽位尺寸与偏移
-└── diags      : 诊断列表                    { 严重级, 类别, 行列, 消息 }
+├── types      : sema_type_entry[]     node_t* → sema_type
+├── global     : sema_scope            全局 map 符号
+├── scopes     : sema_scope*[]         每个 probe 一个，父作用域为 global
+│   └── sema_symbol { name, kind, type, map, pos, used }
+├── maps       : sema_map*[]           声明顺序的全局 map 表
+│   └── sema_map { name, kind, key, value, pos, used }
+├── diags      : sema_diag[]           { severity, category, pos, message }
+└── error_count                        含错误时停止编译
 ```
 
 约定：
 
 - `types` 以 AST 节点指针为键，语义分析结束后 AST 仍可被原样释放。
 - `maps` 只来自显式声明，顺序遍历即可确定 map 数量与属性。
-- `diags` 非空且含错误时，编译流程在语义分析后停止，不进入 IR。
-- `type_info` 包含类型类别与语义尺寸，不包含栈地址或寄存器。
+- `error_count > 0` 时编译流程在语义分析后停止，不进入 IR。
+- `sema_type` 包含类型类别与语义尺寸，不包含栈地址或寄存器。
+- 类型的 `pointee` 由持有方释放；`sema_record_type()` 接管传入类型的
+  所有权，符号自身的类型通过 `sema_type_copy()` 复制入表。
+- `probes` 与 `records` 两张表待后续阶段补充。
 
 ## 一、类型系统契约
 
