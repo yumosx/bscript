@@ -120,8 +120,8 @@ static ir_value *lower_call(lower *l, const node_t *node) {
   } else if (strcmp(node->name, "ns") == 0) {
     insn->imm = 5; /* BPF_FUNC_ktime_get_ns */
   } else if (strcmp(node->name, "comm") == 0) {
-    insn->imm = 16; /* BPF_FUNC_get_current_comm */
-    insn->size = node->type == NODE_CALL ? 16 : 16;
+    insn->imm = 16;  /* BPF_FUNC_get_current_comm */
+    insn->size = 16; /* TASK_COMM_LEN */
   } else {
     insn->imm = -1; /* handled by later stages or rejected by sema */
   }

@@ -634,7 +634,7 @@ static void run_example_file(const char *path) {
 static void run_example_directory(const char *directory) {
   DIR *dir = opendir(directory);
   struct dirent *entry;
-  char *names[MAX_EXAMPLE_FILES];
+  char *names[MAX_EXAMPLE_FILES] = {0};
   size_t count = 0;
   size_t i;
 

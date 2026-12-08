@@ -6,6 +6,14 @@ LDLIBS ?= -lbpf
 
 CPPFLAGS += -Iinclude/bscript
 
+CPPCHECK ?= cppcheck
+# Correctness checks block `make check`; style suggestions are only reported,
+# because they include deliberate dead code kept for later features.
+CPPCHECK_CHECK_FLAGS := --enable=warning,performance,portability
+CPPCHECK_STYLE_FLAGS := --enable=style
+CPPCHECK_FLAGS = --inline-suppr --suppress=missingIncludeSystem \
+	-Iinclude/bscript -I$(TEST_DIR)/include
+
 BUILD_DIR := build
 SRC_DIR := src
 TEST_DIR := tests
@@ -51,7 +59,8 @@ fmt:
 
 check: check-headers
 	clang-format --dry-run --Werror $(FORMAT_SOURCES)
-	cppcheck --enable=all --error-exitcode=1 --suppress=missingIncludeSystem -Iinclude/bscript -I$(TEST_DIR)/include $(SRC_DIR) $(TEST_DIR)
+	$(CPPCHECK) $(CPPCHECK_CHECK_FLAGS) --error-exitcode=1 $(CPPCHECK_FLAGS) $(SRC_DIR) $(TEST_DIR)
+	-$(CPPCHECK) $(CPPCHECK_STYLE_FLAGS) $(CPPCHECK_FLAGS) $(SRC_DIR) $(TEST_DIR)
 
 check-headers: $(HEADER_STAMPS)
 

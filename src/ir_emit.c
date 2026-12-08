@@ -182,12 +182,14 @@ static void emit_helper(emitter *e, const ir_insn *insn) {
    * get_current_pid_tgid returns (tgid << 32) | tid; pid() is the thread
    * group id, tid() is the low half. uid/gid share the same layout.
    */
-  if ((insn->imm == 14 || insn->imm == 15) && insn->string_storage)
-    ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
-  if ((insn->imm == 14 || insn->imm == 15) && !insn->string_storage)
-    ebpf_emit(e->code, ALU_IMM(BPF_LSH, SCRATCH, 32));
-  if ((insn->imm == 14 || insn->imm == 15) && !insn->string_storage)
-    ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
+  if (insn->imm == 14 || insn->imm == 15) {
+    if (insn->string_storage) {
+      ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
+    } else {
+      ebpf_emit(e->code, ALU_IMM(BPF_LSH, SCRATCH, 32));
+      ebpf_emit(e->code, ALU_IMM(BPF_RSH, SCRATCH, 32));
+    }
+  }
 
   if (insn->imm != 16)
     store_reg(e, insn->dst, SCRATCH);
