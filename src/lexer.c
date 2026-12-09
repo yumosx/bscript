@@ -8,7 +8,6 @@
 #include "log.h"
 #include "memory.h"
 #include "text.h"
-#include "vector.h"
 
 static int is_number(char *literal) {
   if (!*literal)
