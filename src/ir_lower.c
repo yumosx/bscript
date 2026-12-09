@@ -111,7 +111,31 @@ static void lower_assign_value(lower *l, ir_value *dst, ir_value *src,
 }
 
 static ir_value *lower_int(lower *l, const node_t *node) {
-  return ir_new_imm(l->prog, (int32_t)node->integer);
+  return ir_new_imm(l->prog, node->integer);
+}
+
+static ir_value *lower_unary(lower *l, const node_t *node) {
+  ir_value *right = lower_expr(l, node->expr.right);
+  ir_value *zero;
+  ir_value *dst;
+  ir_insn *insn;
+
+  if (node->expr.opcode == OP_NEG && right->loc_kind == IR_LOC_IMM) {
+    dst = ir_new_imm(l->prog, -right->imm);
+    return dst;
+  }
+
+  zero = ir_new_imm(l->prog, 0);
+  dst = ir_new_value(l->prog, sema_type_int, node);
+  insn = ir_emit(l->prog, IR_ALU, node->pos);
+  insn->dst = dst;
+  insn->lhs = zero;
+  insn->rhs = right;
+  insn->imm = BPF_SUB;
+  ir_use(l->prog, zero);
+  ir_use(l->prog, right);
+  ir_define(l->prog, dst);
+  return dst;
 }
 
 static ir_value *lower_str(lower *l, const node_t *node) {
@@ -277,7 +301,7 @@ static ir_value *lower_binary(lower *l, const node_t *node) {
   /* Constant folding keeps immediates out of the register file. */
   if (left->loc_kind == IR_LOC_IMM && right->loc_kind == IR_LOC_IMM &&
       !is_comparison(opcode)) {
-    int32_t a = left->imm, b = right->imm, result = 0;
+    int64_t a = left->imm, b = right->imm, result = 0;
 
     switch (opcode) {
     case OP_ADD:
@@ -500,6 +524,8 @@ static ir_value *lower_expr(lower *l, const node_t *node) {
   case NODE_CAST:
     return lower_cast(l, node);
   case NODE_EXPR:
+    if (node->expr.opcode == OP_NEG)
+      return lower_unary(l, node);
     if (node->expr.opcode == OP_ACCESS)
       return lower_access(l, node);
     return lower_binary(l, node);
@@ -653,27 +679,14 @@ static void lower_for(lower *l, const node_t *stmt) {
   var = lower_symbol_value(l, var_node, symbol);
   var->needs_address = true;
 
-  lower_assign_value(l, var, lower_expr(l, stmt->for_loop.start), stmt->pos);
-
-  /*
-   * `end` is evaluated once, before the first iteration, so a body that changes
-   * one of its operands cannot move the trip count. A constant needs no copy.
-   */
+  /* Evaluate both endpoints before assigning the reused loop variable. */
+  ir_value *start = lower_expr(l, stmt->for_loop.start);
   bound = lower_expr(l, stmt->for_loop.end);
-  if (bound->loc_kind != IR_LOC_IMM) {
-    ir_value *copy = ir_new_value(l->prog, sema_type_int, stmt->for_loop.end);
+  lower_assign_value(l, var, start, stmt->pos);
 
-    /* Read once per iteration, so it is live across the back edge as well. */
-    copy->needs_address = true;
-
-    ir_use(l->prog, bound);
-
-    insn = ir_emit(l->prog, IR_MOV, stmt->pos);
-    insn->dst = copy;
-    insn->lhs = bound;
-    ir_define(l->prog, copy);
-    bound = copy;
-  }
+  /* Semantic analysis rejects dynamic bounds for this bounded-loop backend. */
+  if (bound->loc_kind != IR_LOC_IMM)
+    return;
 
   check_label = ir_new_label(l->prog);
   end_label = ir_new_label(l->prog);
@@ -690,7 +703,7 @@ static void lower_for(lower *l, const node_t *stmt) {
   insn->dst = cond;
   insn->lhs = var;
   insn->rhs = bound;
-  insn->imm = BPF_JSGE;
+  insn->imm = BPF_JSLT;
   ir_define(l->prog, cond);
 
   ir_use(l->prog, cond);

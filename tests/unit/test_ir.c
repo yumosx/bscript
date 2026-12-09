@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -196,7 +197,7 @@ void test_lower_for_back_edge(test_suite_t *suite) {
 
   ASSERT_NOT_NULL(test);
   ASSERT_NOT_NULL(jmp);
-  ASSERT_EQ(BPF_JSGE, test->imm);
+  ASSERT_EQ(BPF_JSLT, test->imm);
 
   /* The back edge points at the header, so the offset is negative. */
   for (i = 0; i < f.prog->count; i++) {
@@ -210,6 +211,41 @@ void test_lower_for_back_edge(test_suite_t *suite) {
   release(f);
 }
 
+void test_lower_for_negative_range(test_suite_t *suite) {
+  fixture f = build("probe p:e { for (i : -2..2) { out(\"%d\", i); } }");
+  bool found_start = false;
+  const ir_insn *cmp = NULL;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == IR_LOAD_IMM && f.prog->insns[i].imm == -2)
+      found_start = true;
+    if (f.prog->insns[i].op == IR_CMP)
+      cmp = &f.prog->insns[i];
+  }
+  ASSERT_TRUE(found_start);
+  ASSERT_NOT_NULL(cmp);
+  ASSERT_EQ(BPF_JSLT, cmp->imm);
+  release(f);
+}
+
+void test_lower_for_uses_64_bit_bound(test_suite_t *suite) {
+  fixture f = build("probe p:e { for (i : 0..2147483648) { } }");
+  const ir_insn *cmp = NULL;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+  for (i = 0; i < f.prog->count; i++) {
+    if (f.prog->insns[i].op == IR_CMP)
+      cmp = &f.prog->insns[i];
+  }
+  ASSERT_NOT_NULL(cmp);
+  ASSERT_EQ(IR_LOC_IMM, cmp->rhs->loc_kind);
+  ASSERT_EQ(2147483648LL, cmp->rhs->imm);
+  release(f);
+}
+
 void test_lower_for_emits_body_once(test_suite_t *suite) {
   /* The trip count is checked at run time, so the body is emitted once. */
   fixture f = build("probe p:e { for (i : 0..100) { out(\"%d\", i); } }");
@@ -219,27 +255,9 @@ void test_lower_for_emits_body_once(test_suite_t *suite) {
   release(f);
 }
 
-void test_lower_for_end_evaluated_once(test_suite_t *suite) {
-  /* The end is copied before the first iteration, so it cannot drift. */
-  fixture f =
-      build_allocated("probe p:e { n := 3; for (i : 0..n) { out(\"%d\", i); } }");
-  const ir_insn *cmp = NULL;
-  size_t i;
-
-  ASSERT_NOT_NULL(f.prog);
-  for (i = 0; i < f.prog->count; i++) {
-    if (f.prog->insns[i].op == IR_CMP)
-      cmp = &f.prog->insns[i];
-  }
-
-  ASSERT_NOT_NULL(cmp);
-  /* A constant end needs no copy; a variable one is read from its own slot. */
-  ASSERT_EQ(IR_LOC_STACK, cmp->rhs->loc_kind);
-  release(f);
-}
-
 void test_lower_for_pins_loop_variable(test_suite_t *suite) {
-  fixture f = build_allocated("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  fixture f =
+      build_allocated("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
   ir_value *var = find_named(f, "i");
 
   ASSERT_NOT_NULL(f.prog);
@@ -250,8 +268,9 @@ void test_lower_for_pins_loop_variable(test_suite_t *suite) {
 }
 
 void test_lower_for_pins_variables_of_the_body(test_suite_t *suite) {
-  fixture f = build_allocated("probe p:e { s := 0; for (i : 0..3) { s = s + i; }"
-                              " out(\"%d\", s); }");
+  fixture f =
+      build_allocated("probe p:e { s := 0; for (i : 0..3) { s = s + i; }"
+                      " out(\"%d\", s); }");
   ir_value *sum = find_named(f, "s");
 
   ASSERT_NOT_NULL(f.prog);
@@ -397,8 +416,9 @@ TEST_SUITE(ir_tests) {
   TEST_CASE(lower_map_update);
   TEST_CASE(lower_output_record);
   TEST_CASE(lower_for_back_edge);
+  TEST_CASE(lower_for_negative_range);
+  TEST_CASE(lower_for_uses_64_bit_bound);
   TEST_CASE(lower_for_emits_body_once);
-  TEST_CASE(lower_for_end_evaluated_once);
   TEST_CASE(lower_for_pins_loop_variable);
   TEST_CASE(lower_for_pins_variables_of_the_body);
   TEST_CASE(lower_for_nested);

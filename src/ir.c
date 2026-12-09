@@ -50,7 +50,7 @@ ir_value *ir_new_value(ir_program *prog, sema_type type, const node_t *origin) {
   return value;
 }
 
-ir_value *ir_new_imm(ir_program *prog, int32_t imm) {
+ir_value *ir_new_imm(ir_program *prog, int64_t imm) {
   ir_value *value = ir_new_value(prog, sema_type_int, NULL);
 
   value->loc_kind = IR_LOC_IMM;

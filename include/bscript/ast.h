@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
 #include "lexer.h"
@@ -215,7 +216,7 @@ struct node_t {
     cast_t cast;
     assign_t assign;
     map_decl_t map_decl;
-    size_t integer;
+    int64_t integer;
   };
 
   annot_t annot;
@@ -226,7 +227,7 @@ extern node_t *node_probe_new(char *name, node_t *stmts);
 extern node_t *node_kprobe_new(char *name, node_t *stmts);
 extern node_t *node_test_new(char *name, node_t *stmts);
 extern node_t *node_var_new(char *name);
-extern node_t *node_int_new(size_t integer);
+extern node_t *node_int_new(int64_t integer);
 extern node_t *node_str_new(char *str);
 extern node_t *node_call_new(char *name, node_t *args);
 extern node_t *node_map_new(char *name, node_t *args);

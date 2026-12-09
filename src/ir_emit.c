@@ -1,3 +1,5 @@
+#include <inttypes.h>
+#include <limits.h>
 #include <linux/bpf.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +20,21 @@
 
 #define SCRATCH BPF_REG_0
 #define CTX BPF_REG_9
+
+static bool imm32(int64_t value) {
+  return value >= INT32_MIN && value <= INT32_MAX;
+}
+
+static void emit_load_imm(ebpf_t *code, int reg, int64_t imm) {
+  if (imm32(imm)) {
+    ebpf_emit(code, MOV_IMM(reg, (int32_t)imm));
+    return;
+  }
+
+  ebpf_emit(code,
+            INSN(BPF_LD | BPF_DW | BPF_IMM, reg, 0, 0, (int32_t)(uint64_t)imm));
+  ebpf_emit(code, INSN(0, 0, 0, 0, (int32_t)((uint64_t)imm >> 32)));
+}
 
 typedef struct emitter {
   ebpf_t *code;
@@ -67,7 +84,7 @@ static void load_reg(emitter *e, const ir_value *v, int reg) {
 
   switch (v->loc_kind) {
   case IR_LOC_IMM:
-    ebpf_emit(e->code, MOV_IMM(reg, v->imm));
+    emit_load_imm(e->code, reg, v->imm);
     break;
   case IR_LOC_REG:
     if (v->reg != reg)
@@ -165,8 +182,8 @@ static void emit_load_str(emitter *e, const ir_insn *insn) {
 static void emit_alu(emitter *e, const ir_insn *insn) {
   load_reg(e, insn->lhs, SCRATCH);
 
-  if (insn->rhs->loc_kind == IR_LOC_IMM) {
-    ebpf_emit(e->code, ALU_IMM(insn->imm, SCRATCH, insn->rhs->imm));
+  if (insn->rhs->loc_kind == IR_LOC_IMM && imm32(insn->rhs->imm)) {
+    ebpf_emit(e->code, ALU_IMM(insn->imm, SCRATCH, (int32_t)insn->rhs->imm));
   } else {
     load_reg(e, insn->rhs, BPF_REG_1);
     ebpf_emit(e->code, ALU(insn->imm, SCRATCH, BPF_REG_1));
@@ -178,8 +195,8 @@ static void emit_alu(emitter *e, const ir_insn *insn) {
 static void emit_cmp(emitter *e, const ir_insn *insn) {
   load_reg(e, insn->lhs, SCRATCH);
 
-  if (insn->rhs->loc_kind == IR_LOC_IMM) {
-    ebpf_emit(e->code, JMP_IMM(insn->imm, SCRATCH, insn->rhs->imm, 2));
+  if (insn->rhs->loc_kind == IR_LOC_IMM && imm32(insn->rhs->imm)) {
+    ebpf_emit(e->code, JMP_IMM(insn->imm, SCRATCH, (int32_t)insn->rhs->imm, 2));
   } else {
     load_reg(e, insn->rhs, BPF_REG_1);
     ebpf_emit(e->code, JMP(insn->imm, SCRATCH, BPF_REG_1, 2));
@@ -403,7 +420,7 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
       break;
     }
     case IR_STORE_IMM:
-      ebpf_emit(code, MOV_IMM(SCRATCH, insn->imm));
+      emit_load_imm(code, SCRATCH, insn->imm);
       ebpf_emit(code, STXDW(BPF_REG_10, insn->dst->offset, SCRATCH));
       break;
     case IR_LOAD:

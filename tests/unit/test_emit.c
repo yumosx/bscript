@@ -174,8 +174,8 @@ void test_emit_for_back_edge(test_suite_t *suite) {
   ASSERT_TRUE(header > 0 && header < back);
   /* The header reloads the counter from its frame slot and tests it. */
   ASSERT_EQ(BPF_LDX, f.code->prog[header].code & 0x07);
-  /* The test is `i >= end`, so the counter is compared as a signed value. */
-  ASSERT_EQ(BPF_JMP | BPF_JSGE | BPF_K, f.code->prog[header + 1].code);
+  /* The test is `i < end`, so the counter is compared as a signed value. */
+  ASSERT_EQ(BPF_JMP | BPF_JSLT | BPF_K, f.code->prog[header + 1].code);
   ASSERT_EQ(3, f.code->prog[header + 1].imm);
   /* The exit lands after the back edge, never inside the body. */
   ASSERT_TRUE(exit_target > back);

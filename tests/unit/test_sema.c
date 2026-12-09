@@ -540,7 +540,8 @@ void test_for_variable_outlives_the_loop(test_suite_t *suite) {
 }
 
 void test_for_rebinds_existing_int_variable(test_suite_t *suite) {
-  result r = analyze("probe p:e { i := 1; for (i : 0..2) { out(\"%d\", i); } }");
+  result r =
+      analyze("probe p:e { i := 1; for (i : 0..2) { out(\"%d\", i); } }");
 
   ASSERT_EQ(0, r.ctx->error_count);
   release(r);
@@ -569,6 +570,22 @@ void test_for_range_bounds_must_be_int(test_suite_t *suite) {
   r = analyze("probe p:e { for (i : 0..comm()) { } }");
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "for range end must be int") != NULL);
+  release(r);
+
+  r = analyze("probe p:e { n := 4; for (i : 0..n) { } }");
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "dynamic bounds") != NULL);
+  release(r);
+}
+
+void test_for_negative_and_empty_ranges(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : -2..2) { out(\"%d\", i); } }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+
+  r = analyze("probe p:e { for (i : 5..0) { } }");
+  ASSERT_EQ(0, r.ctx->error_count);
   release(r);
 }
 
@@ -622,8 +639,9 @@ void test_for_nesting_limit(test_suite_t *suite) {
   ASSERT_EQ(0, r.ctx->error_count);
   release(r);
 
-  r = analyze("probe p:e { for (a : 0..2) { for (b : 0..2) {"
-              " for (c : 0..2) { for (d : 0..2) { for (e : 0..2) { } } } } } }");
+  r = analyze(
+      "probe p:e { for (a : 0..2) { for (b : 0..2) {"
+      " for (c : 0..2) { for (d : 0..2) { for (e : 0..2) { } } } } } }");
   ASSERT_EQ(1, r.ctx->error_count);
   ASSERT_TRUE(strstr(first_message(r), "nest at most") != NULL);
   release(r);
@@ -895,6 +913,7 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(for_rebinds_existing_int_variable);
   TEST_CASE(for_variable_must_be_int);
   TEST_CASE(for_range_bounds_must_be_int);
+  TEST_CASE(for_negative_and_empty_ranges);
   TEST_CASE(for_wide_constant_range_warns);
   TEST_CASE(for_over_map_reports_unsupported);
   TEST_CASE(for_variable_cannot_be_a_map);

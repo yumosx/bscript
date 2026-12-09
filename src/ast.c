@@ -25,7 +25,7 @@ node_t *node_str_new(char *str) {
   return n;
 }
 
-node_t *node_int_new(size_t integer) {
+node_t *node_int_new(int64_t integer) {
   node_t *n = node_new(NODE_INT);
 
   n->integer = integer;
@@ -94,8 +94,8 @@ node_t *node_unroll_new(size_t count, node_t *stmts) {
   return n;
 }
 
-node_t *node_for_new(node_t *var, node_t *start, node_t *end,
-                     node_t *iterable, node_t *stmts) {
+node_t *node_for_new(node_t *var, node_t *start, node_t *end, node_t *iterable,
+                     node_t *stmts) {
   node_t *n = node_new(NODE_FOR);
 
   n->for_loop.var = var;

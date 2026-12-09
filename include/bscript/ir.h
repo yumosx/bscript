@@ -13,9 +13,9 @@
 /*
  * Linear three-address IR for one probe.
  *
- * There is no SSA and no general CFG: the only backward jump is the back edge of
- * a counted for loop, whose loop variable and body-side variables are pinned to
- * the frame, so a value's live range is still [def_index, last_use] over a
+ * There is no SSA and no general CFG: the only backward jump is the back edge
+ * of a counted for loop, whose loop variable and body-side variables are pinned
+ * to the frame, so a value's live range is still [def_index, last_use] over a
  * linear instruction sequence. See docs/ir-design.md.
  */
 
@@ -29,7 +29,7 @@ typedef enum ir_loc_kind {
 typedef struct ir_value {
   sema_type type;
   ir_loc_kind loc_kind;
-  int32_t imm;    /* IR_LOC_IMM */
+  int64_t imm;    /* IR_LOC_IMM */
   uint8_t reg;    /* IR_LOC_REG */
   int16_t offset; /* IR_LOC_STACK, negative */
 
@@ -96,7 +96,8 @@ typedef struct ir_insn {
   ir_value *lhs;
   ir_value *rhs;
   ir_map *map;
-  int32_t imm;
+  int64_t imm;
+
   uint32_t size;
   unsigned string_storage; /* string fields: 1 = inline, 2 = pointer */
   const char *str;         /* IR_LOAD_STR payload, borrowed */
@@ -131,7 +132,7 @@ void ir_lower_indexed(ir_program *prog, sema_ctx *ctx, size_t probe_index);
 
 /* Construction helpers shared with the allocator and tests. */
 ir_value *ir_new_value(ir_program *prog, sema_type type, const node_t *origin);
-ir_value *ir_new_imm(ir_program *prog, int32_t imm);
+ir_value *ir_new_imm(ir_program *prog, int64_t imm);
 ir_insn *ir_emit(ir_program *prog, ir_op op, source_pos_t pos);
 void ir_use(ir_program *prog, ir_value *value);
 void ir_define(ir_program *prog, ir_value *value);

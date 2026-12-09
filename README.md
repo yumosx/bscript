@@ -127,7 +127,7 @@ probe syscalls:sys_enter_mmap {
 
 ### Loops
 
-`for (var : start..end)` is a counted loop with an exclusive end, so `0..3` runs for 0, 1 and 2. Both bounds are `INT` expressions, and the end is evaluated once before the first iteration.
+`for (var : start..end)` is a counted loop with an exclusive end, so `0..3` runs for 0, 1 and 2. Both bounds must be compile-time `INT` expressions so the eBPF verifier can prove the back edge terminates.
 
 ```c
 probe syscalls:sys_enter_execve {

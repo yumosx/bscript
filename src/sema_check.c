@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -656,6 +657,77 @@ static bool is_comparison(int opcode) {
          opcode == OP_GT || opcode == OP_GE;
 }
 
+/* Returns a compile-time int value when an expression has no runtime input. */
+static bool static_int_value(const node_t *node, int64_t *value) {
+  int64_t left, right;
+
+  if (!node)
+    return false;
+  if (node->type == NODE_INT) {
+    *value = node->integer;
+    return true;
+  }
+  if (node->type != NODE_EXPR)
+    return false;
+
+  if (node->expr.opcode == OP_NEG) {
+    if (!static_int_value(node->expr.right, &right) || right == INT64_MIN)
+      return false;
+    *value = -right;
+    return true;
+  }
+
+  if (!static_int_value(node->expr.left, &left) ||
+      !static_int_value(node->expr.right, &right))
+    return false;
+
+  switch (node->expr.opcode) {
+  case OP_ADD:
+    return !__builtin_add_overflow(left, right, value);
+  case OP_SUB:
+    return !__builtin_sub_overflow(left, right, value);
+  case OP_MUL:
+    return !__builtin_mul_overflow(left, right, value);
+  case OP_DIV:
+    if (right == 0 || (left == INT64_MIN && right == -1))
+      return false;
+    *value = left / right;
+    return true;
+  case OP_MOD:
+    if (right == 0 || (left == INT64_MIN && right == -1))
+      return false;
+    *value = left % right;
+    return true;
+  case OP_OR:
+    *value = left | right;
+    return true;
+  case OP_AND:
+    *value = left & right;
+    return true;
+  case OP_XOR:
+    *value = left ^ right;
+    return true;
+  case OP_LSH:
+    if (right < 0 || right >= 64)
+      return false;
+    *value = (int64_t)((uint64_t)left << right);
+    return true;
+  case OP_RSH: {
+    uint64_t shifted;
+
+    if (right < 0 || right >= 64)
+      return false;
+    shifted = (uint64_t)left >> right;
+    if (left < 0 && right > 0)
+      shifted |= UINT64_MAX << (64 - right);
+    *value = (int64_t)shifted;
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
 static sema_type analyze_method(analyzer *a, const node_t *expr) {
   const node_t *map_node = expr->expr.left;
   const node_t *method = expr->expr.right;
@@ -723,6 +795,16 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
 static sema_type analyze_binary(analyzer *a, const node_t *expr) {
   sema_type left, right;
   int opcode = expr->expr.opcode;
+
+  if (opcode == OP_NEG) {
+    right = analyze_expr(a, expr->expr.right);
+    if (right.kind != SEMA_TYPE_INT && right.kind != SEMA_TYPE_ERROR) {
+      error(a, expr->pos, "unary '-' needs an int operand, got %s",
+            sema_type_name(&right));
+      return record(a, expr, sema_type_error);
+    }
+    return record(a, expr, sema_type_int);
+  }
 
   if (opcode == OP_ACCESS)
     return analyze_access(a, expr);
@@ -930,10 +1012,10 @@ static void analyze_assignment(analyzer *a, const node_t *assign) {
  * int, because every reference to one name shares one frame slot.
  *
  * `for (kv : map)` parses but does not compile: iterating a map needs
- * bpf_for_each_map_elem, and that helper takes a callback, that is, a second BPF
- * function described by BTF func_info. The backend emits a single function per
- * probe and carries no BTF, so the form is rejected here instead of failing the
- * verifier later.
+ * bpf_for_each_map_elem, and that helper takes a callback, that is, a second
+ * BPF function described by BTF func_info. The backend emits a single function
+ * per probe and carries no BTF, so the form is rejected here instead of failing
+ * the verifier later.
  */
 static void analyze_for(analyzer *a, const node_t *stmt) {
   const node_t *var = stmt->for_loop.var;
@@ -943,10 +1025,11 @@ static void analyze_for(analyzer *a, const node_t *stmt) {
   size_t i;
 
   if (stmt->for_loop.iterable) {
-    unsupported(a, stmt->pos,
-                "for over a map needs bpf_for_each_map_elem and a BTF callback; "
-                "only a range is supported: for (%s : start..end)",
-                var->name);
+    unsupported(
+        a, stmt->pos,
+        "for over a map needs bpf_for_each_map_elem and a BTF callback; "
+        "only a range is supported: for (%s : start..end)",
+        var->name);
     return;
   }
 
@@ -974,16 +1057,28 @@ static void analyze_for(analyzer *a, const node_t *stmt) {
     error(a, stmt->for_loop.end->pos, "for range end must be int, got %s",
           sema_type_name(&end));
 
-  if (stmt->for_loop.start->type == NODE_INT &&
-      stmt->for_loop.end->type == NODE_INT) {
-    size_t first = stmt->for_loop.start->integer;
-    size_t last = stmt->for_loop.end->integer;
+  {
+    int64_t first, last;
 
-    if (last > first && last - first > SEMA_FOR_TRIP_WARNING)
-      sema_report(a->ctx, SEMA_DIAG_WARNING, SEMA_DIAG_SCRIPT, stmt->pos,
-                  "for loop runs %zu times; the verifier walks every "
-                  "iteration, so keep the count small",
-                  last - first);
+    if (start.kind == SEMA_TYPE_INT && end.kind == SEMA_TYPE_INT) {
+      if (!static_int_value(stmt->for_loop.start, &first) ||
+          !static_int_value(stmt->for_loop.end, &last)) {
+        unsupported(a, stmt->pos,
+                    "for range bounds must be integer constants; dynamic "
+                    "bounds are not verifier-safe in this backend");
+        return;
+      }
+
+      if (last > first) {
+        uint64_t trip_count = (uint64_t)last - (uint64_t)first;
+
+        if (trip_count > SEMA_FOR_TRIP_WARNING)
+          sema_report(a->ctx, SEMA_DIAG_WARNING, SEMA_DIAG_SCRIPT, stmt->pos,
+                      "for loop runs %" PRIu64 " times; the verifier walks "
+                      "every iteration, so keep the count small",
+                      trip_count);
+      }
+    }
   }
 
   if (sema_find_map(a->ctx, var->name)) {

@@ -1,4 +1,5 @@
 #include <dirent.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -219,11 +220,14 @@ static void dump_node(text_buffer_t *buffer, const node_t *node) {
     dump_string(buffer, node->name);
     break;
   case NODE_INT:
-    buffer_append(buffer, "%zu", node->integer);
+    buffer_append(buffer, "%" PRId64, node->integer);
     break;
   case NODE_EXPR:
-    buffer_append(buffer, "(%s ", op_name(node->expr.opcode));
-    dump_node(buffer, node->expr.left);
+    buffer_append(buffer, "(%s", op_name(node->expr.opcode));
+    if (node->expr.left) {
+      buffer_append(buffer, " ");
+      dump_node(buffer, node->expr.left);
+    }
     buffer_append(buffer, " ");
     dump_node(buffer, node->expr.right);
     buffer_append(buffer, ")");
@@ -509,6 +513,8 @@ static const script_case_t script_cases[] = {
 
     {"for_range", "probe p:e { for (i : 0..3) { out(\"%d\", i); } }",
      "(probe \"p/e\" (for $i 0..3 (call out \"%d\" $i)))"},
+    {"for_range_negative", "probe p:e { for (i : -2..2) { } }",
+     "(probe \"p/e\" (for $i (neg 2)..2))"},
 
     {"for_range_empty_body", "probe p:e { for (i : 0..2) { } }",
      "(probe \"p/e\" (for $i 0..2))"},

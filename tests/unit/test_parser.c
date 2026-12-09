@@ -436,7 +436,8 @@ void test_unroll_statement(test_suite_t *suite) {
 }
 
 void test_for_range_statement(test_suite_t *suite) {
-  node_t *head = parse_source("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  node_t *head =
+      parse_source("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
   node_t *node = head->probe.stmts;
 
   ASSERT_EQ(NODE_FOR, node->type);
@@ -477,7 +478,8 @@ void test_for_range_with_expressions(test_suite_t *suite) {
 }
 
 void test_for_nested(test_suite_t *suite) {
-  node_t *head = parse_source("probe p:e { for (i : 0..2) { for (j : 0..2) { } } }");
+  node_t *head =
+      parse_source("probe p:e { for (i : 0..2) { for (j : 0..2) { } } }");
   node_t *outer = head->probe.stmts;
 
   ASSERT_EQ(NODE_FOR, outer->type);

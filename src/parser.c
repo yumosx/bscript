@@ -1,5 +1,6 @@
 #include "parser.h"
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -9,7 +10,7 @@
 #include "memory.h"
 #include "text.h"
 
-#define PARSER_LOOKAHEAD 2
+#define PARSER_LOOKAHEAD 4
 #define PARSER_ERROR_SIZE 256
 
 /* Infix binding powers; a higher value binds tighter. */
@@ -218,11 +219,16 @@ static bool is_lvalue(const node_t *node) {
   return node->type == NODE_VAR || node->type == NODE_MAP;
 }
 
-static size_t parse_integer(const char *literal) {
-  size_t value = 0;
+static int64_t parse_integer(const char *literal) {
+  int64_t value = 0;
 
-  while (*literal >= '0' && *literal <= '9')
-    value = value * 10 + (size_t)(*literal++ - '0');
+  while (*literal >= '0' && *literal <= '9') {
+    int digit = *literal++ - '0';
+
+    if (value > (INT64_MAX - digit) / 10)
+      return INT64_MAX;
+    value = value * 10 + digit;
+  }
 
   return value;
 }
@@ -377,6 +383,27 @@ static node_t *parse_primary(parser_t *parser) {
   node_t *primary;
   source_pos_t pos = current(parser)->pos;
 
+  if (match(parser, TOKEN_SUB)) {
+    node_t *right = parse_primary(parser);
+
+    if (!right)
+      return NULL;
+    primary = node_expr_new(OP_NEG, NULL, right);
+    primary->pos = pos;
+    return primary;
+  }
+
+  if (match(parser, TOKEN_LEFT_PAREN)) {
+    primary = parse_expression(parser, PREC_LOWEST);
+    if (!primary)
+      return NULL;
+    if (!expect_token(parser, TOKEN_RIGHT_PAREN)) {
+      free_node(primary);
+      return NULL;
+    }
+    return primary;
+  }
+
   switch (current_type(parser)) {
   case TOKEN_INT:
     primary = node_int_new(parse_integer(token_literal(current(parser))));
@@ -457,6 +484,11 @@ static node_t *parse_initializer(parser_t *parser) {
   node_t *cast;
 
   if (!at(parser, TOKEN_LEFT_PAREN) || next_type(parser) != TOKEN_IDENT)
+    return parse_expression(parser, PREC_LOWEST);
+
+  if (peek(parser, 2)->type != TOKEN_STAR &&
+      !(peek(parser, 2)->type == TOKEN_RIGHT_PAREN &&
+        peek(parser, 3)->type == TOKEN_IDENT))
     return parse_expression(parser, PREC_LOWEST);
 
   shift(parser); /* '(' */
@@ -691,7 +723,8 @@ static node_t *parse_for_statement(parser_t *parser) {
     return NULL;
   }
 
-  result = node_for_new(var, end ? first : NULL, end, end ? NULL : first, stmts);
+  result =
+      node_for_new(var, end ? first : NULL, end, end ? NULL : first, stmts);
   result->pos = pos;
   return result;
 }
