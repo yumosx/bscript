@@ -13,7 +13,7 @@
  * The first eight bytes of every record carry the id of the out() call that
  * produced it, so the handlers are stored by that id. Registering straight from
  * the semantic context keeps the index and the id in step even when an out()
- * call sits inside an if() or an unroll().
+ * call sits inside an if().
  */
 
 struct ring_buffer;

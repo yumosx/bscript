@@ -48,7 +48,7 @@ static probe_phase phase_of(const node_t *item) {
 /*
  * Registers every out() call with the ring buffer reader. The semantic context
  * already holds one record per call in id order, including the calls nested in
- * if() and unroll(), so walking it keeps the reader index equal to the id the
+ * if(), so walking it keeps the reader index equal to the id the
  * kernel writes into each record.
  */
 static void register_ring_outputs(sema_ctx *ctx, ring_output *ring) {

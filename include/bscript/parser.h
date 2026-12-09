@@ -18,7 +18,6 @@
  *                | "map" IDENT ":" IDENT "[" IDENT "]" ("@" IDENT)? ";"
  *   block       := "{" statement* "}"
  *   statement   := "if" "(" expression ")" block ("else" (block | statement))?
- *                | "unroll" INT block
  *                | "for" "(" IDENT ":" expression (".." expression)? ")" block
  *                | lvalue ":=" (cast | expression) ";"
  *                | lvalue "=" expression ";"

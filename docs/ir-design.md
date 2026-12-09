@@ -148,8 +148,8 @@ typedef struct ir_program {
 } ir_program;
 ```
 
-控制流只用 `IR_LABEL/IR_JMP/IR_JMP_FALSE` 三种：语法里的 `if/else`、`unroll`
-（lowering 时直接展开）与 `for`。`for` 是唯一的后向跳转，它是 lowering
+控制流只用 `IR_LABEL/IR_JMP/IR_JMP_FALSE` 三种：语法里的 `if/else` 与
+`for`。`for` 是唯一的后向跳转，它是 lowering
 产生的固定形状的计数循环，而不是任意 CFG。
 
 ### 3.3 lowering 规则
@@ -172,7 +172,6 @@ typedef struct ir_program {
 | `m[k].hist()` | key 先取 log2 桶号（0 表示负数），其余同 `count()`；map 的核键固定 8 字节 |
 | `out(...)` | 按 `sema_record` 逐字段写槽 → `IR_EMIT` |
 | `if` | `IR_JMP_FALSE` + 标签 |
-| `unroll` | lowering 时展开，无 IR 结构 |
 | `for (i : a..b)` | `i = a`；`Lcheck`：`IR_CMP i >= b` + `IR_JMP_FALSE Lend`；循环体；`i = i + 1` + `IR_JMP Lcheck`；`Lend:`。`b` 在循环外求值一次（非常量时拷进自己的槽） |
 | `for` 的循环变量、循环体内读写的变量 | 置 `needs_address`，钉在栈槽：它们的活跃区间跨回边，线性扫描无法表达 |
 
@@ -350,7 +349,7 @@ jne      r0, 0, +1           ; 空指针检查不可省略
 
 ```
 1. 创建 ring buffer map 与全部 sema_map，得到 fd 表
-2. 注册 out() 记录（按 sema_record.id 索引，含 if/unroll 内的调用）
+2. 注册 out() 记录（按 sema_record.id 索引，含 if 内的调用）
 3. BEGIN：编译 → bpf_prog_load(RAW_TRACEPOINT) → BPF_PROG_TEST_RUN
 4. 每个 trace probe：
    a. lowering + 分配 + emission 得到指令流
@@ -399,7 +398,7 @@ map 必须先于程序加载创建，因为指令里要烧入 fd；BEGIN 排在�
 4. helper 调用（pid/comm 等）与调用边界规则。
 5. map 创建、lookup/update、`count()`。
 6. `out()` 记录打包与 ring buffer 输出。
-7. tracepoint/kprobe 字段读取与 `if/unroll`。
+7. tracepoint/kprobe 字段读取与 `if`。
 8. 运行时构建与用户态解码接通。
 
 每一步保持可编译、可测试，优先让 `execve_calc.bs`（纯算术）端到端跑通。

@@ -425,16 +425,6 @@ void test_else_if_chain(test_suite_t *suite) {
   free_node_list(head);
 }
 
-void test_unroll_statement(test_suite_t *suite) {
-  node_t *head = parse_source("probe p:e { unroll 8 { out(\"x\"); } }");
-  node_t *node = head->probe.stmts;
-
-  ASSERT_EQ(NODE_UNROLL, node->type);
-  ASSERT_EQ(8, node->unroll.count);
-  ASSERT_STR_EQ("out", node->unroll.stmts->name);
-  free_node_list(head);
-}
-
 void test_for_range_statement(test_suite_t *suite) {
   node_t *head =
       parse_source("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
@@ -692,7 +682,6 @@ TEST_SUITE(parser_tests) {
   TEST_CASE(if_statement);
   TEST_CASE(if_else_statement);
   TEST_CASE(else_if_chain);
-  TEST_CASE(unroll_statement);
   TEST_CASE(for_range_statement);
   TEST_CASE(for_iterable_statement);
   TEST_CASE(for_range_with_expressions);

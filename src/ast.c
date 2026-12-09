@@ -85,15 +85,6 @@ node_t *node_if_new(node_t *cond, node_t *then, node_t *els) {
   return n;
 }
 
-node_t *node_unroll_new(size_t count, node_t *stmts) {
-  node_t *n = node_new(NODE_UNROLL);
-
-  n->unroll.count = count;
-  n->unroll.stmts = stmts;
-
-  return n;
-}
-
 node_t *node_for_new(node_t *var, node_t *start, node_t *end, node_t *iterable,
                      node_t *stmts) {
   node_t *n = node_new(NODE_FOR);
@@ -188,9 +179,6 @@ void free_node(node_t *node) {
     free_node_list(node->iff.cond);
     free_node_list(node->iff.then);
     free_node_list(node->iff.els);
-    break;
-  case NODE_UNROLL:
-    free_node_list(node->unroll.stmts);
     break;
   case NODE_FOR:
     free_node_list(node->for_loop.var);

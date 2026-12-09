@@ -783,17 +783,6 @@ static void lower_stmt(lower *l, const node_t *stmt) {
     insn->imm = end_label;
     break;
   }
-  case NODE_UNROLL: {
-    size_t i;
-    const node_t *item;
-
-    for (i = 0; i < stmt->unroll.count; i++) {
-      LIST_FOR_EACH(item, stmt->unroll.stmts) {
-        lower_stmt(l, item);
-      }
-    }
-    break;
-  }
   case NODE_FOR:
     lower_for(l, stmt);
     break;

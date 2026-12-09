@@ -505,22 +505,6 @@ void test_if_condition_type(test_suite_t *suite) {
   release(r);
 }
 
-void test_unroll_bounds(test_suite_t *suite) {
-  result r = analyze("probe p:e { unroll 0 { out(\"x\"); } }");
-
-  ASSERT_EQ(1, r.ctx->error_count);
-  ASSERT_TRUE(strstr(first_message(r), "unroll count") != NULL);
-  release(r);
-
-  r = analyze("probe p:e { unroll 600 { out(\"x\"); } }");
-  ASSERT_EQ(1, r.ctx->error_count);
-  release(r);
-
-  r = analyze("probe p:e { unroll 8 { out(\"x\"); } }");
-  ASSERT_EQ(0, r.ctx->error_count);
-  release(r);
-}
-
 void test_for_range_binds_int_variable(test_suite_t *suite) {
   result r = analyze("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
   const node_t *loop = first_stmt(r);
@@ -907,7 +891,6 @@ TEST_SUITE(sema_tests) {
   TEST_CASE(map_unused_warning);
 
   TEST_CASE(if_condition_type);
-  TEST_CASE(unroll_bounds);
   TEST_CASE(for_range_binds_int_variable);
   TEST_CASE(for_variable_outlives_the_loop);
   TEST_CASE(for_rebinds_existing_int_variable);

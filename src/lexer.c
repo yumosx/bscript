@@ -28,7 +28,7 @@ token_type classify_token_type(char *str) {
       {"probe", TOKEN_PROBE},   {"kprobe", TOKEN_KPROBE},
       {"BEGIN", TOKEN_BEGIN},   {"END", TOKEN_END},
       {"if", TOKEN_IF},         {"else", TOKEN_ELSE},
-      {"unroll", TOKEN_UNROLL}, {"for", TOKEN_FOR},
+      {"for", TOKEN_FOR},
   };
 
   for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {

@@ -148,14 +148,6 @@ void test_lower_if(test_suite_t *suite) {
   release(f);
 }
 
-void test_lower_unroll_expands(test_suite_t *suite) {
-  fixture f = build("probe p:e { a := 0; unroll 3 { a = pid(); } }");
-
-  ASSERT_NOT_NULL(f.prog);
-  ASSERT_EQ(3, count_op(f, IR_HELPER));
-  release(f);
-}
-
 void test_lower_map_update(test_suite_t *suite) {
   fixture f = build("map m: int[int];\nprobe p:e { m[1] = 2; }");
 
@@ -412,7 +404,6 @@ TEST_SUITE(ir_tests) {
   TEST_CASE(lower_arithmetic);
   TEST_CASE(lower_live_ranges);
   TEST_CASE(lower_if);
-  TEST_CASE(lower_unroll_expands);
   TEST_CASE(lower_map_update);
   TEST_CASE(lower_output_record);
   TEST_CASE(lower_for_back_edge);

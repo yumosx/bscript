@@ -638,25 +638,6 @@ static node_t *parse_if_statement(parser_t *parser) {
   return result;
 }
 
-static node_t *parse_unroll_statement(parser_t *parser) {
-  size_t count;
-  node_t *stmts;
-
-  shift(parser); /* 'unroll' */
-
-  if (!at(parser, TOKEN_INT))
-    return unexpected(parser, TOKEN_INT);
-
-  count = parse_integer(token_literal(current(parser)));
-  shift(parser);
-
-  stmts = parse_block(parser);
-  if (!stmts && failed(parser))
-    return NULL;
-
-  return node_unroll_new(count, stmts);
-}
-
 /*
  * `for (i : start..end) { ... }` counts over a range, and `for (kv : map)`
  * names a single iterable. Both forms start with one expression; only a `..`
@@ -733,8 +714,6 @@ static node_t *parse_statement(parser_t *parser) {
   switch (current_type(parser)) {
   case TOKEN_IF:
     return parse_if_statement(parser);
-  case TOKEN_UNROLL:
-    return parse_unroll_statement(parser);
   case TOKEN_FOR:
     return parse_for_statement(parser);
   default:
