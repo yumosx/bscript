@@ -1,5 +1,6 @@
 #include "parser.h"
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -9,7 +10,7 @@
 #include "memory.h"
 #include "text.h"
 
-#define PARSER_LOOKAHEAD 2
+#define PARSER_LOOKAHEAD 4
 #define PARSER_ERROR_SIZE 256
 
 /* Infix binding powers; a higher value binds tighter. */
@@ -218,11 +219,16 @@ static bool is_lvalue(const node_t *node) {
   return node->type == NODE_VAR || node->type == NODE_MAP;
 }
 
-static size_t parse_integer(const char *literal) {
-  size_t value = 0;
+static int64_t parse_integer(const char *literal) {
+  int64_t value = 0;
 
-  while (*literal >= '0' && *literal <= '9')
-    value = value * 10 + (size_t)(*literal++ - '0');
+  while (*literal >= '0' && *literal <= '9') {
+    int digit = *literal++ - '0';
+
+    if (value > (INT64_MAX - digit) / 10)
+      return INT64_MAX;
+    value = value * 10 + digit;
+  }
 
   return value;
 }
@@ -377,6 +383,27 @@ static node_t *parse_primary(parser_t *parser) {
   node_t *primary;
   source_pos_t pos = current(parser)->pos;
 
+  if (match(parser, TOKEN_SUB)) {
+    node_t *right = parse_primary(parser);
+
+    if (!right)
+      return NULL;
+    primary = node_expr_new(OP_NEG, NULL, right);
+    primary->pos = pos;
+    return primary;
+  }
+
+  if (match(parser, TOKEN_LEFT_PAREN)) {
+    primary = parse_expression(parser, PREC_LOWEST);
+    if (!primary)
+      return NULL;
+    if (!expect_token(parser, TOKEN_RIGHT_PAREN)) {
+      free_node(primary);
+      return NULL;
+    }
+    return primary;
+  }
+
   switch (current_type(parser)) {
   case TOKEN_INT:
     primary = node_int_new(parse_integer(token_literal(current(parser))));
@@ -457,6 +484,11 @@ static node_t *parse_initializer(parser_t *parser) {
   node_t *cast;
 
   if (!at(parser, TOKEN_LEFT_PAREN) || next_type(parser) != TOKEN_IDENT)
+    return parse_expression(parser, PREC_LOWEST);
+
+  if (peek(parser, 2)->type != TOKEN_STAR &&
+      !(peek(parser, 2)->type == TOKEN_RIGHT_PAREN &&
+        peek(parser, 3)->type == TOKEN_IDENT))
     return parse_expression(parser, PREC_LOWEST);
 
   shift(parser); /* '(' */
@@ -625,12 +657,86 @@ static node_t *parse_unroll_statement(parser_t *parser) {
   return node_unroll_new(count, stmts);
 }
 
+/*
+ * `for (i : start..end) { ... }` counts over a range, and `for (kv : map)`
+ * names a single iterable. Both forms start with one expression; only a `..`
+ * turns it into a range, so the second expression decides which shape the node
+ * gets and semantic analysis reports the iterable it cannot handle.
+ *
+ * `..` is not an operator: the expression parser stops at it because it has no
+ * binding power, which keeps `start..end` from being read as two comparisons.
+ */
+static node_t *parse_for_statement(parser_t *parser) {
+  source_pos_t pos = current(parser)->pos;
+  source_pos_t var_pos;
+  char *name;
+  node_t *var, *first, *end = NULL, *stmts, *result;
+
+  shift(parser); /* 'for' */
+
+  if (!expect_token(parser, TOKEN_LEFT_PAREN))
+    return NULL;
+
+  if (!at(parser, TOKEN_IDENT))
+    return unexpected(parser, TOKEN_IDENT);
+
+  var_pos = current(parser)->pos;
+  name = take_literal(parser, TOKEN_IDENT);
+  if (!name)
+    return NULL;
+
+  var = node_var_new(name);
+  var->pos = var_pos;
+
+  if (!expect_token(parser, TOKEN_COLON)) {
+    free_node(var);
+    return NULL;
+  }
+
+  first = parse_expression(parser, PREC_LOWEST);
+  if (!first) {
+    free_node(var);
+    return NULL;
+  }
+
+  if (match(parser, TOKEN_RANGE)) {
+    end = parse_expression(parser, PREC_LOWEST);
+    if (!end) {
+      free_node(var);
+      free_node(first);
+      return NULL;
+    }
+  }
+
+  if (!expect_token(parser, TOKEN_RIGHT_PAREN)) {
+    free_node(var);
+    free_node(first);
+    free_node(end);
+    return NULL;
+  }
+
+  stmts = parse_block(parser);
+  if (!stmts && failed(parser)) {
+    free_node(var);
+    free_node(first);
+    free_node(end);
+    return NULL;
+  }
+
+  result =
+      node_for_new(var, end ? first : NULL, end, end ? NULL : first, stmts);
+  result->pos = pos;
+  return result;
+}
+
 static node_t *parse_statement(parser_t *parser) {
   switch (current_type(parser)) {
   case TOKEN_IF:
     return parse_if_statement(parser);
   case TOKEN_UNROLL:
     return parse_unroll_statement(parser);
+  case TOKEN_FOR:
+    return parse_for_statement(parser);
   default:
     return parse_simple_statement(parser);
   }

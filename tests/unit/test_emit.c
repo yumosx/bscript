@@ -150,6 +150,41 @@ void test_emit_jump_offsets(test_suite_t *suite) {
   release(f);
 }
 
+void test_emit_for_back_edge(test_suite_t *suite) {
+  fixture f = build("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  long back = -1, header = -1, exit_target = -1;
+  size_t i;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  for (i = 0; i < length(f); i++) {
+    const struct bpf_insn *insn = &f.code->prog[i];
+    long next = (long)i + 1 + (long)insn->off;
+
+    if (insn->code == (BPF_JMP | BPF_JA) && insn->off < 0) {
+      ASSERT_EQ(-1, header); /* one loop, so one back edge */
+      back = (long)i;
+      header = next;
+    } else if (insn->code == (BPF_JMP | BPF_JEQ | BPF_K) && insn->imm == 0) {
+      exit_target = next; /* `cond == 0` leaves the loop */
+    }
+  }
+
+  ASSERT_TRUE(back > 0);
+  ASSERT_TRUE(header > 0 && header < back);
+  /* The header reloads the counter from its frame slot and tests it. */
+  ASSERT_EQ(BPF_LDX, f.code->prog[header].code & 0x07);
+  /* The test is `i < end`, so the counter is compared as a signed value. */
+  ASSERT_EQ(BPF_JMP | BPF_JSLT | BPF_K, f.code->prog[header + 1].code);
+  ASSERT_EQ(3, f.code->prog[header + 1].imm);
+  /* The exit lands after the back edge, never inside the body. */
+  ASSERT_TRUE(exit_target > back);
+  ASSERT_TRUE(exit_target < (long)length(f));
+  /* The body is emitted once and runs per iteration. */
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_ringbuf_output));
+  release(f);
+}
+
 void test_emit_map_update_uses_pseudo_fd(test_suite_t *suite) {
   fixture f = build("map m: int[int];\nprobe p:e { m[1] = 2; }");
   bool found = false;
@@ -547,6 +582,7 @@ TEST_SUITE(emit_tests) {
   TEST_CASE(emit_simple_arithmetic);
   TEST_CASE(emit_immediate_load);
   TEST_CASE(emit_jump_offsets);
+  TEST_CASE(emit_for_back_edge);
   TEST_CASE(emit_map_update_uses_pseudo_fd);
   TEST_CASE(emit_map_lookup_checks_null);
   TEST_CASE(emit_ring_output);

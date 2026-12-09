@@ -1,0 +1,12 @@
+// A counted loop inside a tracepoint. `0..3` runs for 0, 1 and 2: the end of the
+// range is exclusive, as in bpftrace. The loop variable is an ordinary int, so it
+// can be printed like any other value.
+BEGIN {
+    out("%-6s %-18s %-16s\n", "IDX", "PID", "COMM");
+}
+
+probe syscalls:sys_enter_execve {
+    for (i : 0..3) {
+        out("%-6d %-18d %-16s\n", i, pid(), comm());
+    }
+}

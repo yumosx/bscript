@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
 #include "lexer.h"
@@ -29,6 +30,9 @@
  *   NODE_TEST
  *   NODE_IF                          iff.cond, iff.then, iff.els
  *   NODE_UNROLL                      unroll.count, unroll.stmts
+ *   NODE_FOR                         for_loop.var, for_loop.start,
+ *                                    for_loop.end, for_loop.iterable,
+ *                                    for_loop.stmts
  *   NODE_DEC                         dec.var, dec.expr
  *   NODE_EXPR                        expr.opcode, expr.left, expr.right
  *   NODE_ASSIGN                      assign.op, assign.lval, assign.expr
@@ -53,6 +57,7 @@ typedef enum node_type {
   NODE_PROBE_PRED,
   NODE_IF,
   NODE_UNROLL,
+  NODE_FOR,
   NODE_PREFIX_EXPR,
   NODE_EXPR,
   NODE_LOGAND,
@@ -114,6 +119,19 @@ typedef struct unroll_t {
   size_t count;
   node_t *stmts;
 } unroll_t;
+
+/*
+ * A counted loop. The parser fills either the range (`start..end`) or a single
+ * iterable expression; the two are mutually exclusive, so exactly one of
+ * `iterable` and `start` is non-NULL. `var` is the NODE_VAR loop variable.
+ */
+typedef struct for_loop_t {
+  node_t *var;
+  node_t *start;
+  node_t *end;
+  node_t *iterable;
+  node_t *stmts;
+} for_loop_t;
 
 typedef struct dec_t {
   node_t *var;
@@ -191,13 +209,14 @@ struct node_t {
     dec_t dec;
     iff_t iff;
     unroll_t unroll;
+    for_loop_t for_loop;
     call_t call;
     map_t map;
     rec_t rec;
     cast_t cast;
     assign_t assign;
     map_decl_t map_decl;
-    size_t integer;
+    int64_t integer;
   };
 
   annot_t annot;
@@ -208,13 +227,15 @@ extern node_t *node_probe_new(char *name, node_t *stmts);
 extern node_t *node_kprobe_new(char *name, node_t *stmts);
 extern node_t *node_test_new(char *name, node_t *stmts);
 extern node_t *node_var_new(char *name);
-extern node_t *node_int_new(size_t integer);
+extern node_t *node_int_new(int64_t integer);
 extern node_t *node_str_new(char *str);
 extern node_t *node_call_new(char *name, node_t *args);
 extern node_t *node_map_new(char *name, node_t *args);
 extern node_t *node_expr_new(int opcode, node_t *left, node_t *right);
 extern node_t *node_if_new(node_t *cond, node_t *then, node_t *els);
 extern node_t *node_unroll_new(size_t count, node_t *stmts);
+extern node_t *node_for_new(node_t *var, node_t *start, node_t *end,
+                            node_t *iterable, node_t *stmts);
 extern node_t *node_rec_new(node_t *args);
 extern node_t *node_assign_new(node_t *left, node_t *expr);
 extern node_t *node_dec_new(node_t *var, node_t *expr);

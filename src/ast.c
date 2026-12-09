@@ -25,7 +25,7 @@ node_t *node_str_new(char *str) {
   return n;
 }
 
-node_t *node_int_new(size_t integer) {
+node_t *node_int_new(int64_t integer) {
   node_t *n = node_new(NODE_INT);
 
   n->integer = integer;
@@ -90,6 +90,19 @@ node_t *node_unroll_new(size_t count, node_t *stmts) {
 
   n->unroll.count = count;
   n->unroll.stmts = stmts;
+
+  return n;
+}
+
+node_t *node_for_new(node_t *var, node_t *start, node_t *end, node_t *iterable,
+                     node_t *stmts) {
+  node_t *n = node_new(NODE_FOR);
+
+  n->for_loop.var = var;
+  n->for_loop.start = start;
+  n->for_loop.end = end;
+  n->for_loop.iterable = iterable;
+  n->for_loop.stmts = stmts;
 
   return n;
 }
@@ -178,6 +191,13 @@ void free_node(node_t *node) {
     break;
   case NODE_UNROLL:
     free_node_list(node->unroll.stmts);
+    break;
+  case NODE_FOR:
+    free_node_list(node->for_loop.var);
+    free_node_list(node->for_loop.start);
+    free_node_list(node->for_loop.end);
+    free_node_list(node->for_loop.iterable);
+    free_node_list(node->for_loop.stmts);
     break;
   case NODE_DEC:
     free_node_list(node->dec.var);

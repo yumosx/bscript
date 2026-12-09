@@ -521,6 +521,132 @@ void test_unroll_bounds(test_suite_t *suite) {
   release(r);
 }
 
+void test_for_range_binds_int_variable(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
+  const node_t *loop = first_stmt(r);
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(NODE_FOR, loop->type);
+  ASSERT_EQ(SEMA_TYPE_INT, sema_type_of(r.ctx, loop->for_loop.var).kind);
+  release(r);
+}
+
+void test_for_variable_outlives_the_loop(test_suite_t *suite) {
+  /* Scopes are flat, so the name stays visible after the loop. */
+  result r = analyze("probe p:e { for (i : 0..3) { } out(\"%d\", i); }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+}
+
+void test_for_rebinds_existing_int_variable(test_suite_t *suite) {
+  result r =
+      analyze("probe p:e { i := 1; for (i : 0..2) { out(\"%d\", i); } }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+
+  /* Two loops may share the name: one slot, one type. */
+  r = analyze("probe p:e { for (i : 0..2) { } for (i : 0..3) { } }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+}
+
+void test_for_variable_must_be_int(test_suite_t *suite) {
+  result r = analyze("probe p:e { s := \"abc\"; for (s : 0..2) { } }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "a for variable must be int") != NULL);
+  release(r);
+}
+
+void test_for_range_bounds_must_be_int(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : \"a\"..3) { } }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "for range start must be int") != NULL);
+  release(r);
+
+  r = analyze("probe p:e { for (i : 0..comm()) { } }");
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "for range end must be int") != NULL);
+  release(r);
+
+  r = analyze("probe p:e { n := 4; for (i : 0..n) { } }");
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "dynamic bounds") != NULL);
+  release(r);
+}
+
+void test_for_negative_and_empty_ranges(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : -2..2) { out(\"%d\", i); } }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+
+  r = analyze("probe p:e { for (i : 5..0) { } }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+}
+
+void test_for_wide_constant_range_warns(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : 0..100000) { } }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  ASSERT_EQ(1, r.ctx->diag_count);
+  ASSERT_TRUE(strstr(first_message(r), "runs 100000 times") != NULL);
+  release(r);
+
+  /* A small range is silent. */
+  r = analyze("probe p:e { for (i : 0..16) { } }");
+  ASSERT_EQ(0, r.ctx->diag_count);
+  release(r);
+}
+
+void test_for_over_map_reports_unsupported(test_suite_t *suite) {
+  result r = analyze("map m: int[int]; probe p:e { for (kv : m) { } }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "only a range is supported") != NULL);
+  release(r);
+}
+
+void test_for_variable_cannot_be_a_map(test_suite_t *suite) {
+  result r = analyze("map i: int[int]; probe p:e { for (i : 0..2) { } }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "declared map") != NULL);
+  release(r);
+}
+
+void test_for_nested_same_variable(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (i : 0..2) { for (i : 0..3) { } } }");
+
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "enclosing loop") != NULL);
+  release(r);
+
+  r = analyze("probe p:e { for (i : 0..2) { for (j : 0..3) {"
+              " out(\"%d %d\", i, j); } } }");
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+}
+
+void test_for_nesting_limit(test_suite_t *suite) {
+  result r = analyze("probe p:e { for (a : 0..2) { for (b : 0..2) {"
+                     " for (c : 0..2) { for (d : 0..2) { } } } } }");
+
+  ASSERT_EQ(0, r.ctx->error_count);
+  release(r);
+
+  r = analyze(
+      "probe p:e { for (a : 0..2) { for (b : 0..2) {"
+      " for (c : 0..2) { for (d : 0..2) { for (e : 0..2) { } } } } } }");
+  ASSERT_EQ(1, r.ctx->error_count);
+  ASSERT_TRUE(strstr(first_message(r), "nest at most") != NULL);
+  release(r);
+}
+
 void test_cast_only_in_kprobe(test_suite_t *suite) {
   result r = analyze("kprobe f { sk := (sk_buff*) arg0; }");
 
@@ -782,6 +908,17 @@ TEST_SUITE(sema_tests) {
 
   TEST_CASE(if_condition_type);
   TEST_CASE(unroll_bounds);
+  TEST_CASE(for_range_binds_int_variable);
+  TEST_CASE(for_variable_outlives_the_loop);
+  TEST_CASE(for_rebinds_existing_int_variable);
+  TEST_CASE(for_variable_must_be_int);
+  TEST_CASE(for_range_bounds_must_be_int);
+  TEST_CASE(for_negative_and_empty_ranges);
+  TEST_CASE(for_wide_constant_range_warns);
+  TEST_CASE(for_over_map_reports_unsupported);
+  TEST_CASE(for_variable_cannot_be_a_map);
+  TEST_CASE(for_nested_same_variable);
+  TEST_CASE(for_nesting_limit);
   TEST_CASE(cast_only_in_kprobe);
   TEST_CASE(cast_source_form);
   TEST_CASE(args_outside_tracepoint);

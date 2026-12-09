@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdio.h>
 
 #include "ir.h"
@@ -45,7 +46,7 @@ static void dump_value(FILE *stream, const ir_program *prog,
 
   switch (v->loc_kind) {
   case IR_LOC_IMM:
-    fprintf(stream, "#%d", v->imm);
+    fprintf(stream, "#%" PRId64, v->imm);
     break;
   case IR_LOC_REG:
     fprintf(stream, "v%zu:r%d", index, v->reg);
@@ -71,13 +72,13 @@ void ir_dump(const ir_program *prog, FILE *stream) {
     fprintf(stream, "%3zu %-11s", i, op_names[insn->op]);
 
     if (insn->op == IR_LABEL || insn->op == IR_JMP) {
-      fprintf(stream, "L%d", insn->imm);
+      fprintf(stream, "L%" PRId64, insn->imm);
     } else if (insn->op == IR_JMP_FALSE) {
       dump_value(stream, prog, insn->lhs);
-      fprintf(stream, " L%d", insn->imm);
+      fprintf(stream, " L%" PRId64, insn->imm);
     } else if (insn->op == IR_LOAD_IMM) {
       dump_value(stream, prog, insn->dst);
-      fprintf(stream, " %d", insn->imm);
+      fprintf(stream, " %" PRId64, insn->imm);
     } else if (insn->op == IR_EXIT) {
       /* nothing */
     } else {
@@ -97,7 +98,7 @@ void ir_dump(const ir_program *prog, FILE *stream) {
         fprintf(stream, "map=%s ", insn->map->decl->name);
       if (insn->op == IR_HELPER || insn->op == IR_ALU || insn->op == IR_CMP ||
           insn->op == IR_LOAD_CTX)
-        fprintf(stream, "imm=%d ", insn->imm);
+        fprintf(stream, "imm=%" PRId64 " ", insn->imm);
       if (insn->size)
         fprintf(stream, "size=%u", insn->size);
     }

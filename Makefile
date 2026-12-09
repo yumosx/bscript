@@ -34,7 +34,7 @@ FORMAT_SOURCES := $(SOURCES) $(wildcard include/bscript/*.h) $(TEST_SOURCES) $(w
 PUBLIC_HEADERS := $(wildcard include/bscript/*.h) $(wildcard $(TEST_DIR)/include/*.h)
 HEADER_STAMPS := $(patsubst %.h,$(BUILD_DIR)/headers/%.stamp,$(PUBLIC_HEADERS))
 
-.PHONY: all test clean fmt check check-headers
+.PHONY: all test test-runtime clean fmt check check-headers
 
 all: $(TARGET)
 
@@ -47,6 +47,11 @@ $(BUILD_DIR)/obj/%.o: $(SRC_DIR)/%.c
 
 test: $(TEST_TARGETS)
 	@set -e; for test in $(TEST_TARGETS); do ./$$test; done
+
+# Loads a real eBPF program and checks the for-loop output. Needs a privileged
+# container (default) or root/CAP_BPF on the host; see tests/run-for-loop.sh.
+test-runtime:
+	tests/run-for-loop.sh
 
 $(TEST_TARGETS): $(BUILD_DIR)/tests/%: $(BUILD_DIR)/tests/unit/%.o $(BUILD_DIR)/tests/support/test_framework.o $(TEST_LIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)

@@ -7,6 +7,7 @@
 
 void test_single_char_tokens(test_suite_t *suite);
 void test_two_char_tokens(test_suite_t *suite);
+void test_range_tokens(test_suite_t *suite);
 void test_keywords(test_suite_t *suite);
 void test_identifiers(test_suite_t *suite);
 void test_numbers(test_suite_t *suite);
@@ -20,6 +21,7 @@ void test_source_positions(test_suite_t *suite);
 TEST_SUITE(lexer_tests) {
   TEST_CASE(single_char_tokens);
   TEST_CASE(two_char_tokens);
+  TEST_CASE(range_tokens);
   TEST_CASE(keywords);
   TEST_CASE(identifiers);
   TEST_CASE(numbers);
@@ -222,6 +224,51 @@ void test_two_char_tokens(test_suite_t *suite) {
 
   token_destroy(token);
   lexer_destroy(lexer);
+
+  lexer = lexer_init("..");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_RANGE, token->type);
+  ASSERT_STR_EQ("..", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
+
+  /* A lone dot stays a field access. */
+  lexer = lexer_init("a.b");
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_DOT, token->type);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  ASSERT_STR_EQ("b", token->literal);
+  token_destroy(token);
+  lexer_destroy(lexer);
+}
+
+void test_range_tokens(test_suite_t *suite) {
+  lexer_t *lexer = lexer_init("0..3");
+  token_t *token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_INT, token->type);
+  ASSERT_STR_EQ("0", token->literal);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_RANGE, token->type);
+  ASSERT_STR_EQ("..", token->literal);
+  token_destroy(token);
+
+  token = lexer_next_token(lexer);
+  ASSERT_EQ(TOKEN_INT, token->type);
+  ASSERT_STR_EQ("3", token->literal);
+  token_destroy(token);
+  lexer_destroy(lexer);
 }
 
 void test_keywords(test_suite_t *suite) {
@@ -275,6 +322,25 @@ void test_keywords(test_suite_t *suite) {
 
   ASSERT_EQ(TOKEN_UNROLL, token->type);
   ASSERT_STR_EQ("unroll", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
+
+  lexer = lexer_init("for");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_FOR, token->type);
+  ASSERT_STR_EQ("for", token->literal);
+
+  token_destroy(token);
+  lexer_destroy(lexer);
+
+  /* `forx` is an identifier, not the keyword followed by `x`. */
+  lexer = lexer_init("forx");
+  token = lexer_next_token(lexer);
+
+  ASSERT_EQ(TOKEN_IDENT, token->type);
+  ASSERT_STR_EQ("forx", token->literal);
 
   token_destroy(token);
   lexer_destroy(lexer);

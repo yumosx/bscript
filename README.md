@@ -125,6 +125,20 @@ probe syscalls:sys_enter_mmap {
 }
 ```
 
+### Loops
+
+`for (var : start..end)` is a counted loop with an exclusive end, so `0..3` runs for 0, 1 and 2. Both bounds must be compile-time `INT` expressions so the eBPF verifier can prove the back edge terminates.
+
+```c
+probe syscalls:sys_enter_execve {
+    for (i : 0..3) {
+        out("i: %d, comm: %s\n", i, comm());
+    }
+}
+```
+
+The loop variable is declared in the probe like a `:=` variable and stays visible after the loop, so two loops may reuse the same name. Loops nest at most 4 deep, and an inner loop cannot reuse the variable of an enclosing one. `for (var : map)` parses, but only a range is supported.
+
 ### Built-in functions
 
 | Function | Return value |
@@ -283,7 +297,8 @@ The repository includes scripts for several subsystems:
 - [Memory tracing](examples/tracepoint/mmap.bs): record `mmap` lengths and file descriptors;
 - [File opens](examples/tracepoint/open.bs): record opened file paths;
 - [Page faults](examples/tracepoint/fault.bs): count user-space page faults by process;
-- [Kernel fault handling](examples/kprobe/file_fault.bs): use a kprobe to count processes entering `filemap_fault`.
+- [Kernel fault handling](examples/kprobe/file_fault.bs): use a kprobe to count processes entering `filemap_fault`;
+- [Counted loop](examples/tracepoint/loop.bs): use a `for` loop to print one event several times with its index.
 
 See [`examples/tracepoint/`](examples/tracepoint/) and [`examples/kprobe/`](examples/kprobe/) for more examples. Chinese descriptions are available in the [tool guide](docs/tools-zh.md).
 

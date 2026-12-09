@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,11 +23,25 @@
 #define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
 #define SEMA_STACK_BUDGET 512
 #define SEMA_MAX_MAP_VALUE 512
+/*
+ * Nested counted loops cost the verifier a full walk per level, so the depth is
+ * capped rather than left to run out of instructions.
+ */
+#define SEMA_MAX_LOOP_NESTING 4
+/*
+ * The verifier walks a counted loop iteration by iteration until a state
+ * repeats, so a wide constant range turns into verifier time. Above this trip
+ * count the script still compiles, but the cost is worth a warning.
+ */
+#define SEMA_FOR_TRIP_WARNING 4096
 
 typedef struct analyzer {
   sema_ctx *ctx;
   sema_scope *scope;
   const node_t *probe; /* NULL while reading top-level declarations */
+  /* Variables of the loops being analyzed now, outermost first. */
+  const char *loop_vars[SEMA_MAX_LOOP_NESTING];
+  size_t loop_depth;
 } analyzer;
 
 typedef enum probe_kind {
@@ -642,6 +657,77 @@ static bool is_comparison(int opcode) {
          opcode == OP_GT || opcode == OP_GE;
 }
 
+/* Returns a compile-time int value when an expression has no runtime input. */
+static bool static_int_value(const node_t *node, int64_t *value) {
+  int64_t left, right;
+
+  if (!node)
+    return false;
+  if (node->type == NODE_INT) {
+    *value = node->integer;
+    return true;
+  }
+  if (node->type != NODE_EXPR)
+    return false;
+
+  if (node->expr.opcode == OP_NEG) {
+    if (!static_int_value(node->expr.right, &right) || right == INT64_MIN)
+      return false;
+    *value = -right;
+    return true;
+  }
+
+  if (!static_int_value(node->expr.left, &left) ||
+      !static_int_value(node->expr.right, &right))
+    return false;
+
+  switch (node->expr.opcode) {
+  case OP_ADD:
+    return !__builtin_add_overflow(left, right, value);
+  case OP_SUB:
+    return !__builtin_sub_overflow(left, right, value);
+  case OP_MUL:
+    return !__builtin_mul_overflow(left, right, value);
+  case OP_DIV:
+    if (right == 0 || (left == INT64_MIN && right == -1))
+      return false;
+    *value = left / right;
+    return true;
+  case OP_MOD:
+    if (right == 0 || (left == INT64_MIN && right == -1))
+      return false;
+    *value = left % right;
+    return true;
+  case OP_OR:
+    *value = left | right;
+    return true;
+  case OP_AND:
+    *value = left & right;
+    return true;
+  case OP_XOR:
+    *value = left ^ right;
+    return true;
+  case OP_LSH:
+    if (right < 0 || right >= 64)
+      return false;
+    *value = (int64_t)((uint64_t)left << right);
+    return true;
+  case OP_RSH: {
+    uint64_t shifted;
+
+    if (right < 0 || right >= 64)
+      return false;
+    shifted = (uint64_t)left >> right;
+    if (left < 0 && right > 0)
+      shifted |= UINT64_MAX << (64 - right);
+    *value = (int64_t)shifted;
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
 static sema_type analyze_method(analyzer *a, const node_t *expr) {
   const node_t *map_node = expr->expr.left;
   const node_t *method = expr->expr.right;
@@ -709,6 +795,16 @@ static sema_type analyze_method(analyzer *a, const node_t *expr) {
 static sema_type analyze_binary(analyzer *a, const node_t *expr) {
   sema_type left, right;
   int opcode = expr->expr.opcode;
+
+  if (opcode == OP_NEG) {
+    right = analyze_expr(a, expr->expr.right);
+    if (right.kind != SEMA_TYPE_INT && right.kind != SEMA_TYPE_ERROR) {
+      error(a, expr->pos, "unary '-' needs an int operand, got %s",
+            sema_type_name(&right));
+      return record(a, expr, sema_type_error);
+    }
+    return record(a, expr, sema_type_int);
+  }
 
   if (opcode == OP_ACCESS)
     return analyze_access(a, expr);
@@ -909,6 +1005,110 @@ static void analyze_assignment(analyzer *a, const node_t *assign) {
   error(a, target->pos, "an assignment target must be a variable or map");
 }
 
+/*
+ * A `for` loop binds its variable to an int range. Scopes are flat, so the name
+ * stays bound after the loop, exactly like a variable declared with `:=`; a
+ * second loop may reuse it, and rebinding is allowed as long as the type stays
+ * int, because every reference to one name shares one frame slot.
+ *
+ * `for (kv : map)` parses but does not compile: iterating a map needs
+ * bpf_for_each_map_elem, and that helper takes a callback, that is, a second
+ * BPF function described by BTF func_info. The backend emits a single function
+ * per probe and carries no BTF, so the form is rejected here instead of failing
+ * the verifier later.
+ */
+static void analyze_for(analyzer *a, const node_t *stmt) {
+  const node_t *var = stmt->for_loop.var;
+  const node_t *item;
+  sema_symbol *existing;
+  sema_type start, end;
+  size_t i;
+
+  if (stmt->for_loop.iterable) {
+    unsupported(
+        a, stmt->pos,
+        "for over a map needs bpf_for_each_map_elem and a BTF callback; "
+        "only a range is supported: for (%s : start..end)",
+        var->name);
+    return;
+  }
+
+  if (a->loop_depth >= SEMA_MAX_LOOP_NESTING) {
+    error(a, stmt->pos, "for loops nest at most %d deep",
+          SEMA_MAX_LOOP_NESTING);
+    return;
+  }
+
+  for (i = 0; i < a->loop_depth; i++) {
+    if (strcmp(a->loop_vars[i], var->name) == 0) {
+      error(a, var->pos, "'%s' is already the variable of an enclosing loop",
+            var->name);
+      return;
+    }
+  }
+
+  start = analyze_expr(a, stmt->for_loop.start);
+  if (start.kind != SEMA_TYPE_INT && start.kind != SEMA_TYPE_ERROR)
+    error(a, stmt->for_loop.start->pos, "for range start must be int, got %s",
+          sema_type_name(&start));
+
+  end = analyze_expr(a, stmt->for_loop.end);
+  if (end.kind != SEMA_TYPE_INT && end.kind != SEMA_TYPE_ERROR)
+    error(a, stmt->for_loop.end->pos, "for range end must be int, got %s",
+          sema_type_name(&end));
+
+  {
+    int64_t first, last;
+
+    if (start.kind == SEMA_TYPE_INT && end.kind == SEMA_TYPE_INT) {
+      if (!static_int_value(stmt->for_loop.start, &first) ||
+          !static_int_value(stmt->for_loop.end, &last)) {
+        unsupported(a, stmt->pos,
+                    "for range bounds must be integer constants; dynamic "
+                    "bounds are not verifier-safe in this backend");
+        return;
+      }
+
+      if (last > first) {
+        uint64_t trip_count = (uint64_t)last - (uint64_t)first;
+
+        if (trip_count > SEMA_FOR_TRIP_WARNING)
+          sema_report(a->ctx, SEMA_DIAG_WARNING, SEMA_DIAG_SCRIPT, stmt->pos,
+                      "for loop runs %" PRIu64 " times; the verifier walks "
+                      "every iteration, so keep the count small",
+                      trip_count);
+      }
+    }
+  }
+
+  if (sema_find_map(a->ctx, var->name)) {
+    error(a, var->pos, "'%s' is a declared map and cannot be a variable",
+          var->name);
+    return;
+  }
+
+  existing = sema_scope_lookup_local(a->scope, var->name);
+  if (existing && existing->type.kind != SEMA_TYPE_INT) {
+    error(a, var->pos, "'%s' is already %s; a for variable must be int",
+          var->name, sema_type_name(&existing->type));
+    return;
+  }
+
+  if (!existing)
+    sema_scope_declare(a->scope, var->name, SEMA_SYMBOL_VAR, sema_type_int,
+                       var->pos);
+
+  (void)record_borrowed(a, var, &sema_type_int);
+
+  a->loop_vars[a->loop_depth++] = var->name;
+
+  LIST_FOR_EACH(item, stmt->for_loop.stmts) {
+    analyze_statement(a, item);
+  }
+
+  a->loop_depth--;
+}
+
 static void analyze_statement(analyzer *a, const node_t *stmt) {
   const node_t *item;
   sema_type type;
@@ -941,6 +1141,9 @@ static void analyze_statement(analyzer *a, const node_t *stmt) {
     LIST_FOR_EACH(item, stmt->unroll.stmts) {
       analyze_statement(a, item);
     }
+    break;
+  case NODE_FOR:
+    analyze_for(a, stmt);
     break;
   case NODE_EXPR:
     if (stmt->expr.opcode == OP_METHOD) {
