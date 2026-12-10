@@ -66,8 +66,9 @@ typedef enum ir_op {
   IR_PROBE_READ,   /* read size bytes from kernel address lhs into dst */
 
   /* arithmetic and comparison */
-  IR_ALU, /* dst = lhs op rhs, imm holds the BPF_ALU op */
-  IR_CMP, /* dst = (lhs op rhs) ? 1 : 0, imm holds the BPF_JMP op */
+  IR_ALU,    /* dst = lhs op rhs, imm holds the BPF_ALU op */
+  IR_CMP,    /* dst = (lhs op rhs) ? 1 : 0, imm holds the BPF_JMP op */
+  IR_STRCMP, /* dst = strcmp(lhs, rhs), at most size bytes, see ir_emit.c */
 
   /* control flow */
   IR_LABEL,     /* imm = label id */

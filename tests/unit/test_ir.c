@@ -167,6 +167,62 @@ void test_lower_output_record(test_suite_t *suite) {
   release(f);
 }
 
+void test_lower_strcmp(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := strcmp(comm(), \"bash\"); }");
+  const ir_insn *insn;
+
+  ASSERT_NOT_NULL(f.prog);
+  insn = find_op(f, IR_STRCMP);
+  ASSERT_NOT_NULL(insn);
+
+  /* comm() is 16 bytes and the literal 5, so five bytes are compared. */
+  ASSERT_EQ(5, insn->size);
+  ASSERT_EQ(SEMA_TYPE_STR, insn->lhs->type.kind);
+  ASSERT_EQ(SEMA_TYPE_STR, insn->rhs->type.kind);
+  ASSERT_EQ(SEMA_TYPE_INT, insn->dst->type.kind);
+
+  /* Only comm() still reaches a helper: the comparison is inline code. */
+  ASSERT_EQ(1, count_op(f, IR_HELPER));
+  release(f);
+}
+
+void test_lower_strcmp_keeps_strings_in_frame(test_suite_t *suite) {
+  fixture f = build_allocated("probe p:e { a := strcmp(comm(), \"bash\"); }");
+  const ir_insn *insn = find_op(f, IR_STRCMP);
+
+  ASSERT_NOT_NULL(insn);
+  ASSERT_EQ(IR_LOC_STACK, insn->lhs->loc_kind);
+  ASSERT_EQ(IR_LOC_STACK, insn->rhs->loc_kind);
+  /* The result is a scalar, so a register is allowed. */
+  ASSERT_TRUE(insn->dst->loc_kind == IR_LOC_REG ||
+              insn->dst->loc_kind == IR_LOC_STACK);
+  release(f);
+}
+
+void test_lower_strcmp_compares_the_whole_short_side(test_suite_t *suite) {
+  /*
+   * Two 100-byte literals: nothing shortens the comparison, so all 101 bytes,
+   * the NUL included, take part. This is the length rule bpftrace applies.
+   */
+  char left[101], right[101], source[256];
+  fixture f;
+  const ir_insn *insn;
+
+  memset(left, 'a', 100);
+  left[100] = '\0';
+  memset(right, 'b', 100);
+  right[100] = '\0';
+  snprintf(source, sizeof(source), "probe p:e { a := strcmp(\"%s\", \"%s\"); }",
+           left, right);
+
+  f = build(source);
+  ASSERT_NOT_NULL(f.prog);
+  insn = find_op(f, IR_STRCMP);
+  ASSERT_NOT_NULL(insn);
+  ASSERT_EQ(101, insn->size);
+  release(f);
+}
+
 void test_lower_for_back_edge(test_suite_t *suite) {
   fixture f = build("probe p:e { for (i : 0..3) { out(\"%d\", i); } }");
   const ir_insn *test = NULL, *jmp = NULL;
@@ -406,6 +462,9 @@ TEST_SUITE(ir_tests) {
   TEST_CASE(lower_if);
   TEST_CASE(lower_map_update);
   TEST_CASE(lower_output_record);
+  TEST_CASE(lower_strcmp);
+  TEST_CASE(lower_strcmp_keeps_strings_in_frame);
+  TEST_CASE(lower_strcmp_compares_the_whole_short_side);
   TEST_CASE(lower_for_back_edge);
   TEST_CASE(lower_for_negative_range);
   TEST_CASE(lower_for_uses_64_bit_bound);

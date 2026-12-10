@@ -60,7 +60,7 @@ static fixture build(const char *source) {
 }
 
 static void release(fixture f) {
-  free(f.code);
+  ebpf_destroy(f.code);
   ir_program_destroy(f.prog);
   sema_ctx_destroy(f.ctx);
   free_node_list(f.program);
@@ -257,6 +257,102 @@ void test_emit_string_literal_zeroes_slot(test_suite_t *suite) {
   /* The slot is zeroed before the literal bytes are written. */
   ASSERT_TRUE(zero_stores > 0);
   release(f);
+}
+
+void test_emit_strcmp(test_suite_t *suite) {
+  fixture f = build("probe p:e { a := strcmp(comm(), \"bash\"); }");
+  size_t i, loads = 0, diffs = 0, ends = 0, skips = 0;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  for (i = 0; i < length(f); i++) {
+    const struct bpf_insn *insn = &f.code->prog[i];
+
+    /* One byte of each string per compared position. */
+    if (insn->code == (BPF_LDX | BPF_SIZE(BPF_B) | BPF_MEM) &&
+        insn->src_reg == BPF_REG_10) {
+      loads++;
+      continue;
+    }
+
+    /* A mismatch jumps to the subtraction of the two bytes. */
+    if (insn->code == (BPF_JMP | BPF_JNE | BPF_X) &&
+        insn->dst_reg == BPF_REG_4 && insn->src_reg == BPF_REG_5) {
+      const struct bpf_insn *target = &f.code->prog[i + 1 + insn->off];
+
+      diffs++;
+      ASSERT_EQ(BPF_ALU64 | BPF_MOV | BPF_X, target->code);
+      ASSERT_EQ(BPF_REG_0, target->dst_reg);
+      ASSERT_EQ(BPF_REG_4, target->src_reg);
+    }
+
+    /* Equal bytes: the shared NUL terminates the comparison with result 0. */
+    if (insn->code == (BPF_JMP | BPF_JEQ | BPF_K) &&
+        insn->dst_reg == BPF_REG_4 && insn->imm == 0) {
+      const struct bpf_insn *target = &f.code->prog[i + 1 + insn->off];
+
+      ends++;
+      ASSERT_EQ(BPF_JMP | BPF_JA, target->code);
+    }
+
+    /* The equal path skips the subtraction and lands on the result store. */
+    if (insn->code == (BPF_JMP | BPF_JA)) {
+      const struct bpf_insn *target = &f.code->prog[i + 1 + insn->off];
+
+      skips++;
+      ASSERT_EQ(BPF_REG_0, target->src_reg);
+      ASSERT_TRUE(target->code == (BPF_STX | BPF_SIZE(BPF_DW) | BPF_MEM) ||
+                  target->code == (BPF_ALU64 | BPF_MOV | BPF_X));
+    }
+  }
+
+  /* min(16, 5) bytes, two loads and two jumps each, and no helper. */
+  ASSERT_EQ(10, loads);
+  ASSERT_EQ(5, diffs);
+  ASSERT_EQ(5, ends);
+  ASSERT_EQ(1, skips);
+  ASSERT_EQ(1, count_calls(f, BPF_FUNC_get_current_comm));
+  release(f);
+}
+
+void test_emit_strcmp_literals(test_suite_t *suite) {
+  fixture f = build("BEGIN { a := strcmp(\"abc\", \"abd\"); }");
+  size_t i, loads = 0;
+
+  ASSERT_NOT_NULL(f.prog);
+
+  for (i = 0; i < length(f); i++) {
+    if (f.code->prog[i].code == (BPF_LDX | BPF_SIZE(BPF_B) | BPF_MEM) &&
+        f.code->prog[i].src_reg == BPF_REG_10)
+      loads++;
+  }
+
+  /* Four bytes per side, the NUL included, and no helper at all. */
+  ASSERT_EQ(8, loads);
+  ASSERT_EQ(0, count_calls(f, BPF_FUNC_get_current_comm));
+  release(f);
+}
+
+void test_emit_buffer_grows(test_suite_t *suite) {
+  /*
+   * More instructions than the kernel allows an unprivileged loader, and more
+   * than the old fixed 4096-entry buffer held: the buffer must grow, and the
+   * stream must stay intact across reallocation.
+   */
+  ebpf_t *code = ebpf_new();
+  size_t i;
+
+  for (i = 0; i < 5000; i++) {
+    struct bpf_insn insn = {.code = BPF_JMP | BPF_EXIT, .imm = (int32_t)i};
+
+    ebpf_emit(code, insn);
+  }
+
+  ASSERT_EQ(5000, ebpf_count(code));
+  ASSERT_TRUE(code->capacity >= 5000);
+  ASSERT_EQ(BPF_JMP | BPF_EXIT, code->prog[0].code);
+  ASSERT_EQ(4999, code->prog[4999].imm);
+  ebpf_destroy(code);
 }
 
 /* String field reads use probe_read_str and honour the storage kind. */
@@ -587,6 +683,9 @@ TEST_SUITE(emit_tests) {
   TEST_CASE(emit_map_lookup_checks_null);
   TEST_CASE(emit_ring_output);
   TEST_CASE(emit_string_literal_zeroes_slot);
+  TEST_CASE(emit_strcmp);
+  TEST_CASE(emit_strcmp_literals);
+  TEST_CASE(emit_buffer_grows);
 }
 
 int main(int argc, char *argv[]) {

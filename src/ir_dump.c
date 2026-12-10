@@ -17,6 +17,7 @@ static const char *op_names[] = {
     [IR_PROBE_READ] = "probe_read",
     [IR_ALU] = "alu",
     [IR_CMP] = "cmp",
+    [IR_STRCMP] = "strcmp",
     [IR_LABEL] = "label",
     [IR_JMP] = "jmp",
     [IR_JMP_FALSE] = "jmp_false",

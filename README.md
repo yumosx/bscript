@@ -151,6 +151,11 @@ The loop variable is declared in the probe like a `:=` variable and stays visibl
 | `ns()` | Current kernel time in nanoseconds |
 | `secs()` | Current kernel time in seconds |
 | `bns()` | Time since boot in nanoseconds |
+| `strcmp(a, b)` | Byte-wise string comparison: `0` when equal, otherwise the sign of the first difference |
+
+`strcmp()` never reads past the shorter string: it compares `min(size(a),
+size(b))` bytes, the rule bpftrace applies. The comparison is unrolled into four
+instructions per byte, and the program buffer grows to hold the result.
 
 Example:
 
