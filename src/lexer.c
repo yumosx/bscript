@@ -25,9 +25,8 @@ token_type classify_token_type(char *str) {
     const char *keyword;
     token_type type;
   } keywords[] = {
-      {"probe", TOKEN_PROBE},   {"kprobe", TOKEN_KPROBE},
-      {"BEGIN", TOKEN_BEGIN},   {"END", TOKEN_END},
-      {"if", TOKEN_IF},         {"else", TOKEN_ELSE},
+      {"probe", TOKEN_PROBE}, {"kprobe", TOKEN_KPROBE}, {"BEGIN", TOKEN_BEGIN},
+      {"END", TOKEN_END},     {"if", TOKEN_IF},         {"else", TOKEN_ELSE},
       {"for", TOKEN_FOR},
   };
 
