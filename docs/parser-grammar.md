@@ -14,7 +14,6 @@ item        := "probe" IDENT ":" IDENT block
              | "map" IDENT ":" IDENT "[" IDENT "]" ("@" IDENT)? ";"
 block       := "{" statement* "}"
 statement   := "if" "(" expression ")" block ("else" (block | statement))?
-             | "unroll" INT block
              | "for" "(" IDENT ":" expression ".." expression ")" block
              | "for" "(" IDENT ":" IDENT ")" block
              | IDENT ":=" (cast | expression) ";"
@@ -111,7 +110,6 @@ probe syscalls:sys_enter_execve {
 | --- | --- |
 | `NODE_PROBE`、`NODE_KPROBE`、`NODE_TEST` | `probe.name`、`probe.stmts`、`probe.traceid` |
 | `NODE_IF` | `iff.cond`、`iff.then`、`iff.els` |
-| `NODE_UNROLL` | `unroll.count`、`unroll.stmts` |
 | `NODE_FOR` | `for_loop.var`、`for_loop.start`、`for_loop.end`、`for_loop.iterable`、`for_loop.stmts` |
 | `NODE_DEC` | `dec.var`、`dec.expr` |
 | `NODE_ASSIGN` | `assign.op`、`assign.lval`、`assign.expr` |
@@ -130,7 +128,7 @@ probe syscalls:sys_enter_execve {
 
 `parse_program()` 解析失败时返回 `NULL` 且不会终止进程，`parser_error()` 给出第一个错误的描述，包含期望的语法结构、实际读到的词法单元和词法单元序号。调用方始终持有解析器，需要调用 `parser_destroy()` 释放解析器和词法器。
 
-`if` 与 `unroll` 目前只有语法与语法树支持，`else` 分支、`NODE_UNROLL` 与 `NODE_ASSIGN` 的类型标注和代码生成仍需在中间表示阶段补齐。语义分析已实现，见 [semantic-analysis.md](semantic-analysis.md)。
+语义分析负责语句与表达式的类型检查，见 [semantic-analysis.md](semantic-analysis.md)。IR lowering 负责控制流和赋值代码生成。
 
 `for` 有区间与可迭代对象两种写法，解析器两者都接受，并按形状填
 `NODE_FOR`：区间写法填 `start`、`end`，可迭代写法只填 `iterable`，两者互斥。

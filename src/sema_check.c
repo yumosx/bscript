@@ -19,7 +19,6 @@
 
 #define SEMA_STR_DEFAULT 64
 #define SEMA_COMM_SIZE 16
-#define SEMA_MAX_UNROLL 512
 #define SEMA_MAX_STRING 512 /* literal cap, keeps records small */
 #define SEMA_STACK_BUDGET 512
 #define SEMA_MAX_MAP_VALUE 512
@@ -1130,15 +1129,6 @@ static void analyze_statement(analyzer *a, const node_t *stmt) {
       analyze_statement(a, item);
     }
     LIST_FOR_EACH(item, stmt->iff.els) {
-      analyze_statement(a, item);
-    }
-    break;
-  case NODE_UNROLL:
-    if (stmt->unroll.count == 0 || stmt->unroll.count > SEMA_MAX_UNROLL)
-      error(a, stmt->pos, "unroll count must be between 1 and %d",
-            SEMA_MAX_UNROLL);
-
-    LIST_FOR_EACH(item, stmt->unroll.stmts) {
       analyze_statement(a, item);
     }
     break;

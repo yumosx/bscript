@@ -171,9 +171,60 @@ static ir_value *lower_var(lower *l, const node_t *node) {
   return value;
 }
 
-static ir_value *lower_call(lower *l, const node_t *node) {
+/*
+ * strcmp(a, b) compares two frame-resident strings byte by byte, the way
+ * bpftrace does: the comparison stops at the first difference or at the shared
+ * NUL terminator, and neither side is read past the shorter buffer.
+ *
+ * The length is min(size(a), size(b)), the smaller of the two type sizes, and
+ * nothing shortens it further: 16 for comm(), strlen + 1 for a literal, 64 for
+ * a `str` variable or map value, str() length for a kernel string field. That
+ * is the same rule bpftrace applies, so identical scripts compare identical
+ * prefixes. The unrolled code grows with the length and `ebpf_emit` grows the
+ * program buffer to hold it.
+ */
+static ir_value *lower_strcmp(lower *l, const node_t *node) {
+  const node_t *left_node = node->call.args;
+  const node_t *right_node = left_node ? left_node->next : NULL;
   ir_value *dst = lower_temp(l, node);
-  ir_insn *insn = ir_emit(l->prog, IR_HELPER, node->pos);
+  ir_value *left;
+  ir_value *right;
+  ir_insn *insn;
+  size_t n;
+
+  if (!left_node || !right_node)
+    return dst; /* sema already rejected the call */
+
+  left = lower_expr(l, left_node);
+  right = lower_expr(l, right_node);
+
+  if (!left || !right || left->type.kind != SEMA_TYPE_STR ||
+      right->type.kind != SEMA_TYPE_STR)
+    return dst; /* sema already rejected the arguments */
+
+  ir_use(l->prog, left);
+  ir_use(l->prog, right);
+
+  n = left->type.size < right->type.size ? left->type.size : right->type.size;
+
+  insn = ir_emit(l->prog, IR_STRCMP, node->pos);
+  insn->dst = dst;
+  insn->lhs = left;
+  insn->rhs = right;
+  insn->size = (uint32_t)n;
+  ir_define(l->prog, dst);
+  return dst;
+}
+
+static ir_value *lower_call(lower *l, const node_t *node) {
+  ir_value *dst;
+  ir_insn *insn;
+
+  if (strcmp(node->name, "strcmp") == 0)
+    return lower_strcmp(l, node);
+
+  dst = lower_temp(l, node);
+  insn = ir_emit(l->prog, IR_HELPER, node->pos);
 
   insn->dst = dst;
   insn->size = 0; /* no arguments for the scalar builtins */
@@ -781,17 +832,6 @@ static void lower_stmt(lower *l, const node_t *stmt) {
 
     insn = ir_emit(l->prog, IR_LABEL, stmt->pos);
     insn->imm = end_label;
-    break;
-  }
-  case NODE_UNROLL: {
-    size_t i;
-    const node_t *item;
-
-    for (i = 0; i < stmt->unroll.count; i++) {
-      LIST_FOR_EACH(item, stmt->unroll.stmts) {
-        lower_stmt(l, item);
-      }
-    }
     break;
   }
   case NODE_FOR:

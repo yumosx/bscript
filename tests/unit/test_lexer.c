@@ -317,15 +317,6 @@ void test_keywords(test_suite_t *suite) {
   token_destroy(token);
   lexer_destroy(lexer);
 
-  lexer = lexer_init("unroll");
-  token = lexer_next_token(lexer);
-
-  ASSERT_EQ(TOKEN_UNROLL, token->type);
-  ASSERT_STR_EQ("unroll", token->literal);
-
-  token_destroy(token);
-  lexer_destroy(lexer);
-
   lexer = lexer_init("for");
   token = lexer_next_token(lexer);
 

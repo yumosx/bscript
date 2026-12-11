@@ -74,7 +74,7 @@ static void label_record(emitter *e, int label, size_t pos) {
 }
 
 static size_t instruction_count(const emitter *e) {
-  return (size_t)(e->code->ip - e->code->prog);
+  return ebpf_count(e->code);
 }
 
 /* Loads a scalar into `reg`, honouring its allocated location. */
@@ -209,6 +209,59 @@ static void emit_cmp(emitter *e, const ir_insn *insn) {
   store_reg(e, insn->dst, SCRATCH);
 }
 
+/*
+ * String comparison. Both operands already live in frame slots, so the compare
+ * is unrolled over at most `insn->size` bytes, the shorter of the two buffers:
+ *
+ *   r0 = 0
+ *   for i in 0..n-1:
+ *     r4 = a[i] ; r5 = b[i]
+ *     if r4 != r5: r0 = r4 - r5 ; goto store
+ *     if r4 == 0 : goto store          ; both strings ended
+ *   store: *(dst) = r0
+ *
+ * The result is the signed difference of the first differing bytes, so it is 0
+ * exactly when the strings match and its sign reports their order, as
+ * strcmp(3) does. bpftrace stops at the same two points but only distinguishes
+ * equal from different; keeping the difference lets `strcmp(a, b) < 0` work,
+ * which is what the "use strcmp() for strings" diagnostic suggests.
+ *
+ * R4 and R5 carry the bytes and R0 the result, so the allocated R6-R8 are left
+ * alone; no helper is called, so the caller-saved registers are free.
+ */
+static void emit_strcmp(emitter *e, const ir_insn *insn) {
+  size_t n = insn->size;
+  size_t i;
+
+  if (insn->lhs->loc_kind != IR_LOC_STACK ||
+      insn->rhs->loc_kind != IR_LOC_STACK)
+    fatal("strcmp needs both strings in frame slots\n");
+
+  /* Result 0 unless a differing byte is found; the equal path stores it. */
+  ebpf_emit(e->code, MOV_IMM(SCRATCH, 0));
+
+  /*
+   * Offsets are counted from the first load: 4n is the jump over the
+   * difference, 4n+1 the copy of the differing byte and 4n+3 the store.
+   */
+  for (i = 0; i < n; i++) {
+    ebpf_emit(e->code, LDXB(BPF_REG_4, insn->lhs->offset + (int)i, BPF_REG_10));
+    ebpf_emit(e->code, LDXB(BPF_REG_5, insn->rhs->offset + (int)i, BPF_REG_10));
+    ebpf_emit(e->code,
+              JMP(BPF_JNE, BPF_REG_4, BPF_REG_5, (int16_t)(4 * (n - i) - 2)));
+    ebpf_emit(e->code,
+              JMP_IMM(BPF_JEQ, BPF_REG_4, 0, (int16_t)(4 * (n - i) - 4)));
+  }
+
+  if (n) {
+    ebpf_emit(e->code, JMP_IMM(BPF_JA, 0, 0, 2)); /* both strings ended */
+    ebpf_emit(e->code, MOV(SCRATCH, BPF_REG_4));
+    ebpf_emit(e->code, ALU(BPF_SUB, SCRATCH, BPF_REG_5));
+  }
+
+  store_reg(e, insn->dst, SCRATCH);
+}
+
 static void emit_helper(emitter *e, const ir_insn *insn) {
   if (insn->imm < 0)
     fatal("unsupported builtin in IR\n");
@@ -259,7 +312,15 @@ static void emit_load_ctx(emitter *e, const ir_insn *insn) {
 
 static void emit_probe_read(emitter *e, const ir_insn *insn) {
   if (insn->string_storage == 2) {
-    /* Pointer field: load the address from the struct, then read the bytes. */
+    /*
+     * Pointer field: probe_read_str only fills up to the NUL terminator, so
+     * zero the slot first and leave no uninitialized tail behind. A byte-wise
+     * comparison such as strcmp() then never reads uninitialized stack.
+     */
+    size_t span = ((insn->size ? insn->size : 16) + 7) & ~(size_t)7;
+
+    zero_slot(e, insn->dst->offset, span);
+
     load_reg(e, insn->lhs, BPF_REG_3);
     if (insn->imm)
       ebpf_emit(e->code, ALU_IMM(BPF_ADD, BPF_REG_3, insn->imm));
@@ -444,6 +505,9 @@ void ir_emit_program(ebpf_t *code, const ir_program *prog, int ring_fd) {
       break;
     case IR_CMP:
       emit_cmp(&e, insn);
+      break;
+    case IR_STRCMP:
+      emit_strcmp(&e, insn);
       break;
     case IR_HELPER:
       emit_helper(&e, insn);

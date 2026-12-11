@@ -48,7 +48,7 @@ static probe_phase phase_of(const node_t *item) {
 /*
  * Registers every out() call with the ring buffer reader. The semantic context
  * already holds one record per call in id order, including the calls nested in
- * if() and unroll(), so walking it keeps the reader index equal to the id the
+ * if(), so walking it keeps the reader index equal to the id the
  * kernel writes into each record.
  */
 static void register_ring_outputs(sema_ctx *ctx, ring_output *ring) {
@@ -88,7 +88,7 @@ static ebpf_t *compile_probe(backend *b, const node_t *item, size_t index) {
  */
 static int load_special(ebpf_t *code) {
   int fd = bpf_prog_load(BPF_PROG_TYPE_RAW_TRACEPOINT, code->prog,
-                         (int)(code->ip - code->prog));
+                         (int)ebpf_count(code));
 
   if (fd < 0) {
     log_error("%s: cannot load program\n%s\n", code->name, bpf_log_buf);
@@ -208,7 +208,7 @@ static int run(const char *filename, node_t *node) {
       if (fd >= 0)
         close(fd);
     }
-    free(code);
+    ebpf_destroy(code);
   }
 
   /* Then the trace probes, and END is only loaded: it runs after tracing. */
@@ -246,7 +246,7 @@ static int run(const char *filename, node_t *node) {
       }
     }
 
-    free(code);
+    ebpf_destroy(code);
   }
 
   if (load_programs) {

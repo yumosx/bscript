@@ -29,7 +29,6 @@
   TYPE(TOKEN_SEMICOLON, "Semicolon")                                           \
   TYPE(TOKEN_IF, "If")                                                         \
   TYPE(TOKEN_ELSE, "Else")                                                     \
-  TYPE(TOKEN_UNROLL, "Unroll")                                                 \
   TYPE(TOKEN_FOR, "For")                                                       \
   TYPE(TOKEN_DECLARE, "Declare")                                               \
   TYPE(TOKEN_PLUS, "Plus")                                                     \

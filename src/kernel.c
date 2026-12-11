@@ -44,7 +44,7 @@ int bpf_kprobe_attach(ebpf_t *ctx, int id) {
     int bd, ed;
 
     /* One program load per CPU; see bpf_probe_attach(). */
-    bd = bpf_prog_load(BPF_PROG_TYPE_KPROBE, ctx->prog, ctx->ip - ctx->prog);
+    bd = bpf_prog_load(BPF_PROG_TYPE_KPROBE, ctx->prog, (int)ebpf_count(ctx));
     if (bd < 0) {
       perror("bpf");
       fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
@@ -103,7 +103,7 @@ static int bpf_raw_tracepoint_attach(ebpf_t *ctx, const char *event_name) {
   int bd, fd;
 
   bd = bpf_prog_load(BPF_PROG_TYPE_RAW_TRACEPOINT, ctx->prog,
-                     ctx->ip - ctx->prog);
+                     (int)ebpf_count(ctx));
   if (bd < 0) {
     perror("bpf");
     fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);
@@ -146,8 +146,8 @@ int bpf_probe_attach(ebpf_t *ctx, int id) {
      * Some kernels reject attaching one program fd to a second perf event
      * with EEXIST, so each CPU gets its own load of the same instructions.
      */
-    bd =
-        bpf_prog_load(BPF_PROG_TYPE_TRACEPOINT, ctx->prog, ctx->ip - ctx->prog);
+    bd = bpf_prog_load(BPF_PROG_TYPE_TRACEPOINT, ctx->prog,
+                       (int)ebpf_count(ctx));
     if (bd < 0) {
       perror("bpf");
       fprintf(stderr, "bpf verifier:\n%s\n", bpf_log_buf);

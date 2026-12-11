@@ -245,11 +245,6 @@ static void dump_node(text_buffer_t *buffer, const node_t *node) {
     }
     buffer_append(buffer, ")");
     break;
-  case NODE_UNROLL:
-    buffer_append(buffer, "(unroll %zu", node->unroll.count);
-    dump_list(buffer, node->unroll.stmts);
-    buffer_append(buffer, ")");
-    break;
   case NODE_FOR:
     buffer_append(buffer, "(for ");
     dump_node(buffer, node->for_loop.var);
@@ -505,12 +500,6 @@ static const script_case_t script_cases[] = {
     {"if_in_if", "probe p:e {\n  if (a) { if (b) { out(\"x\"); } }\n}",
      "(probe \"p/e\" (if $a (then (if $b (then (call out \"x\"))))))"},
 
-    {"unroll_statement", "probe p:e { unroll 4 { out(\"x\"); } }",
-     "(probe \"p/e\" (unroll 4 (call out \"x\")))"},
-
-    {"unroll_empty_body", "probe p:e { unroll 2 { } }",
-     "(probe \"p/e\" (unroll 2))"},
-
     {"for_range", "probe p:e { for (i : 0..3) { out(\"%d\", i); } }",
      "(probe \"p/e\" (for $i 0..3 (call out \"%d\" $i)))"},
     {"for_range_negative", "probe p:e { for (i : -2..2) { } }",
@@ -595,9 +584,6 @@ static const error_case_t error_cases[] = {
     {"error_if_without_block", "probe p:e { if (a) out(\"x\"); }",
      "expected Left Brace"},
     {"error_else_without_block", "probe p:e { if (a) { } else out(\"x\"); }",
-     "expected Left Brace"},
-    {"error_unroll_without_count", "probe p:e { unroll { } }", "expected Int"},
-    {"error_unroll_without_block", "probe p:e { unroll 2 out(\"x\"); }",
      "expected Left Brace"},
     {"error_for_without_variable", "probe p:e { for (: 0..2) { } }",
      "expected Ident"},
@@ -818,7 +804,7 @@ void test_truncated_input(test_suite_t *suite) {
       "}\n"
       "kprobe dev_queue_xmit {\n"
       "  sk := (sk_buff*) arg0;\n"
-      "  unroll 2 { out(\"%s\", comm()); }\n"
+      "  for (i : 0..2) { out(\"%s\", comm()); }\n"
       "}\n"
       "END { out(\"end\"); }\n";
   size_t length = strlen(source);
